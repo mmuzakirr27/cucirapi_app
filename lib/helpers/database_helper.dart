@@ -17,12 +17,12 @@ import 'format.dart';
 /// Seluruh akses SQLite Cucirapi.
 /// Tabel: users, karyawan, layanan, pesanan, pesanan_item, promo
 /// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan
-/// Versi DB 2 (v1 -> v2 dimigrasi di [_migrateV2]).
+/// Versi DB 3 (v1 -> v2 -> v3 dimigrasi di [_migrateV2] dan [_migrateV3]).
 class DatabaseHelper {
   DatabaseHelper._();
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  static const int _version = 2;
+  static const int _version = 3;
   Database? _db;
 
   Future<Database> get db async => _db ??= await _open();
@@ -46,10 +46,12 @@ class DatabaseHelper {
       onCreate: (d, v) async {
         await _createV1(d);
         await _migrateV2(d);
+        await _migrateV3(d);
         await _seed(d);
       },
       onUpgrade: (d, oldV, newV) async {
         if (oldV < 2) await _migrateV2(d);
+        if (oldV < 3) await _migrateV3(d);
       },
     );
   }
@@ -133,6 +135,15 @@ class DatabaseHelper {
       'berlaku_sampai': sampai,
       'aktif': 1,
     });
+  }
+
+  /// Migrasi v2 -> v3: kolom pembayaran kasir pada pesanan.
+  Future<void> _migrateV3(Database d) async {
+    await d.execute(
+        "ALTER TABLE pesanan ADD COLUMN status_bayar TEXT NOT NULL DEFAULT 'Belum Lunas'");
+    await d.execute('ALTER TABLE pesanan ADD COLUMN metode_bayar TEXT');
+    await d.execute(
+        'ALTER TABLE pesanan ADD COLUMN jumlah_bayar INTEGER NOT NULL DEFAULT 0');
   }
 
   Future<void> _seed(Database d) async {
@@ -423,7 +434,11 @@ class DatabaseHelper {
     LEFT JOIN karyawan k ON k.id = p.karyawan_id''';
 
   Future<List<Pesanan>> getPesanan(
-      {int? pelangganId, String q = '', String? status, int? limit}) async {
+      {int? pelangganId,
+      String q = '',
+      String? status,
+      String? statusBayar,
+      int? limit}) async {
     final where = <String>[];
     final args = <Object?>[];
     if (pelangganId != null) {
@@ -433,6 +448,10 @@ class DatabaseHelper {
     if (status != null) {
       where.add('p.status=?');
       args.add(status);
+    }
+    if (statusBayar != null) {
+      where.add('p.status_bayar=?');
+      args.add(statusBayar);
     }
     if (q.trim().isNotEmpty) {
       where.add('(p.kode LIKE ? OR u.nama LIKE ? OR u.no_hp LIKE ?)');
@@ -500,6 +519,9 @@ class DatabaseHelper {
         'latitude': p.latitude,
         'longitude': p.longitude,
         'foto_path': p.fotoPath,
+        'status_bayar': p.statusBayar,
+        'metode_bayar': p.metodeBayar,
+        'jumlah_bayar': p.jumlahBayar,
       });
       for (final it in p.items) {
         await txn.insert('pesanan_item', it.toMap(id));
@@ -533,6 +555,36 @@ class DatabaseHelper {
     }
     await d.update('pesanan', {'status': status, if (kid != null) 'karyawan_id': kid},
         where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<void> updatePembayaran(
+    int id, {
+    required String statusBayar,
+    required String metodeBayar,
+    required int jumlahBayar,
+  }) async {
+    if (jumlahBayar < 0 || (statusBayar == 'Lunas' && jumlahBayar <= 0)) {
+      throw Exception('Jumlah bayar tidak valid');
+    }
+    final d = await db;
+    final cur = await d.query('pesanan',
+        columns: ['status'], where: 'id=?', whereArgs: [id], limit: 1);
+    if (cur.isEmpty) {
+      throw Exception('Pesanan tidak ditemukan');
+    }
+    if (cur.first['status'] == 'Dibatalkan') {
+      throw Exception('Pesanan yang sudah dibatalkan tidak dapat dibayar');
+    }
+    await d.update(
+      'pesanan',
+      {
+        'status_bayar': statusBayar,
+        'metode_bayar': metodeBayar,
+        'jumlah_bayar': jumlahBayar,
+      },
+      where: 'id=?',
+      whereArgs: [id],
+    );
   }
 
   Future<void> deletePesanan(int id) async {
