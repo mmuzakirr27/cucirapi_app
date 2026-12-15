@@ -1,0 +1,492 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
+
+import '../models/karyawan.dart';
+import '../models/layanan.dart';
+import '../models/pesanan.dart';
+import '../models/promo.dart';
+import '../models/user.dart';
+import 'format.dart';
+
+/// Seluruh akses SQLite Cucirapi.
+/// Tabel: users, karyawan, layanan, pesanan, pesanan_item, promo
+/// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan
+/// Versi DB 2 (v1 -> v2 dimigrasi di [_migrateV2]).
+class DatabaseHelper {
+  DatabaseHelper._();
+  static final DatabaseHelper instance = DatabaseHelper._();
+
+  static const int _version = 2;
+  Database? _db;
+
+  Future<Database> get db async => _db ??= await _open();
+
+  static String hash(String pw) =>
+      sha256.convert(utf8.encode('cucirapi::$pw')).toString();
+
+  Future<Database> _open() async {
+    const dbName = 'cucirapi.db';
+    if (kIsWeb) {
+      databaseFactory = databaseFactoryFfiWebNoWebWorker;
+    }
+    final path = kIsWeb ? dbName : p.join(await getDatabasesPath(), dbName);
+
+    return openDatabase(
+      path,
+      version: _version,
+      onConfigure: (d) async {
+        if (!kIsWeb) {
+          await d.execute('PRAGMA foreign_keys = ON');
+        }
+      },
+      onCreate: (d, v) async {
+        await _createV1(d);
+        await _migrateV2(d);
+        await _seed(d);
+      },
+      onUpgrade: (d, oldV, newV) async {
+        if (oldV < 2) await _migrateV2(d);
+      },
+    );
+  }
+
+  Future<void> _createV1(Database d) async {
+    await d.execute('''CREATE TABLE users(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password TEXT NOT NULL,
+      nama TEXT NOT NULL,
+      no_hp TEXT, alamat TEXT,
+      role TEXT NOT NULL,
+      foto_path TEXT,
+      created_at TEXT NOT NULL)''');
+    await d.execute('''CREATE TABLE karyawan(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL UNIQUE,
+      nama TEXT NOT NULL, jabatan TEXT NOT NULL,
+      no_hp TEXT, alamat TEXT,
+      gaji INTEGER NOT NULL DEFAULT 0,
+      aktif INTEGER NOT NULL DEFAULT 1,
+      foto_path TEXT,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)''');
+    await d.execute('''CREATE TABLE layanan(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nama TEXT NOT NULL, satuan TEXT NOT NULL,
+      harga INTEGER NOT NULL,
+      estimasi_hari INTEGER NOT NULL DEFAULT 2,
+      aktif INTEGER NOT NULL DEFAULT 1)''');
+    await d.execute('''CREATE TABLE pesanan(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kode TEXT NOT NULL UNIQUE,
+      pelanggan_id INTEGER NOT NULL,
+      karyawan_id INTEGER,
+      tanggal TEXT NOT NULL,
+      status TEXT NOT NULL,
+      metode TEXT NOT NULL,
+      alamat TEXT, catatan TEXT, promo_kode TEXT,
+      diskon INTEGER NOT NULL DEFAULT 0,
+      total INTEGER NOT NULL,
+      FOREIGN KEY(pelanggan_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(karyawan_id) REFERENCES karyawan(id) ON DELETE SET NULL)''');
+    await d.execute('''CREATE TABLE pesanan_item(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pesanan_id INTEGER NOT NULL,
+      layanan_id INTEGER,
+      nama_layanan TEXT NOT NULL, satuan TEXT NOT NULL,
+      qty REAL NOT NULL, harga INTEGER NOT NULL, subtotal INTEGER NOT NULL,
+      FOREIGN KEY(pesanan_id) REFERENCES pesanan(id) ON DELETE CASCADE,
+      FOREIGN KEY(layanan_id) REFERENCES layanan(id) ON DELETE SET NULL)''');
+    await d.execute('CREATE INDEX idx_pesanan_pelanggan ON pesanan(pelanggan_id)');
+  }
+
+  /// Migrasi v1 -> v2: lokasi GPS, foto, ongkir pada pesanan + tabel promo.
+  Future<void> _migrateV2(Database d) async {
+    await d.execute('ALTER TABLE pesanan ADD COLUMN latitude REAL');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN longitude REAL');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN foto_path TEXT');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN ongkir INTEGER NOT NULL DEFAULT 0');
+    await d.execute('''CREATE TABLE promo(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      judul TEXT NOT NULL, deskripsi TEXT,
+      kode TEXT NOT NULL UNIQUE,
+      diskon_persen INTEGER NOT NULL,
+      berlaku_sampai TEXT,
+      aktif INTEGER NOT NULL DEFAULT 1)''');
+    final sampai = ymd(DateTime.now().add(const Duration(days: 90)));
+    await d.insert('promo', {
+      'judul': 'Diskon Pelanggan Baru',
+      'deskripsi': 'Cuci pertama kamu lebih hemat. Berlaku untuk semua layanan.',
+      'kode': 'CUCIBARU',
+      'diskon_persen': 20,
+      'berlaku_sampai': sampai,
+      'aktif': 1,
+    });
+    await d.insert('promo', {
+      'judul': 'Cuci Hemat Akhir Pekan',
+      'deskripsi': 'Laundry kiloan lebih murah setiap Sabtu & Minggu.',
+      'kode': 'WEEKEND10',
+      'diskon_persen': 10,
+      'berlaku_sampai': sampai,
+      'aktif': 1,
+    });
+  }
+
+  Future<void> _seed(Database d) async {
+    await d.insert('users', {
+      'username': 'admin',
+      'password': hash('admin123'),
+      'nama': 'Admin Cucirapi',
+      'no_hp': '081200000000',
+      'alamat': 'Banjarmasin',
+      'role': 'admin',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    final data = [
+      ['Cuci Kiloan', 'kg', 6000, 3],
+      ['Cuci + Setrika', 'kg', 8000, 3],
+      ['Setrika Saja', 'kg', 5000, 2],
+      ['Cuci Express (6 jam)', 'kg', 12000, 1],
+      ['Bedcover', 'pcs', 30000, 4],
+      ['Selimut', 'pcs', 20000, 3],
+      ['Sepatu', 'pcs', 25000, 3],
+    ];
+    for (final l in data) {
+      await d.insert('layanan', {
+        'nama': l[0],
+        'satuan': l[1],
+        'harga': l[2],
+        'estimasi_hari': l[3],
+        'aktif': 1,
+      });
+    }
+  }
+
+  // ===================== AUTH & AKUN =====================
+  Future<User?> login(String username, String password) async {
+    final r = await (await db).query('users',
+        where: 'LOWER(username)=? AND password=?',
+        whereArgs: [username.trim().toLowerCase(), hash(password)],
+        limit: 1);
+    return r.isEmpty ? null : User.fromMap(r.first);
+  }
+
+  Future<User?> getUserById(int id) async {
+    final r = await (await db).query('users', where: 'id=?', whereArgs: [id], limit: 1);
+    return r.isEmpty ? null : User.fromMap(r.first);
+  }
+
+  Future<bool> usernameAda(String username, {int? exceptId}) async {
+    final r = await (await db).query('users',
+        columns: ['id'],
+        where: exceptId == null ? 'LOWER(username)=?' : 'LOWER(username)=? AND id<>?',
+        whereArgs: exceptId == null
+            ? [username.trim().toLowerCase()]
+            : [username.trim().toLowerCase(), exceptId]);
+    return r.isNotEmpty;
+  }
+
+  Future<int> daftarPelanggan({
+    required String nama,
+    required String noHp,
+    required String alamat,
+    required String username,
+    required String password,
+  }) async {
+    return (await db).insert('users', {
+      'username': username.trim().toLowerCase(),
+      'password': hash(password),
+      'nama': nama.trim(),
+      'no_hp': noHp.trim(),
+      'alamat': alamat.trim(),
+      'role': 'pelanggan',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  /// Ganti password lewat verifikasi username + nomor HP terdaftar.
+  Future<bool> resetPassword(String username, String noHp, String baru) async {
+    final d = await db;
+    final r = await d.query('users',
+        columns: ['id'],
+        where: 'LOWER(username)=? AND no_hp=?',
+        whereArgs: [username.trim().toLowerCase(), noHp.trim()],
+        limit: 1);
+    if (r.isEmpty) return false;
+    await d.update('users', {'password': hash(baru)},
+        where: 'id=?', whereArgs: [r.first['id']]);
+    return true;
+  }
+
+  Future<bool> ubahPassword(int id, String lama, String baru) async {
+    final d = await db;
+    final r = await d.query('users',
+        columns: ['id'], where: 'id=? AND password=?', whereArgs: [id, hash(lama)]);
+    if (r.isEmpty) return false;
+    await d.update('users', {'password': hash(baru)}, where: 'id=?', whereArgs: [id]);
+    return true;
+  }
+
+  Future<void> updateProfil(int id,
+      {String? nama, String? noHp, String? alamat, String? fotoPath}) async {
+    final v = <String, Object?>{
+      if (nama != null) 'nama': nama,
+      if (noHp != null) 'no_hp': noHp,
+      if (alamat != null) 'alamat': alamat,
+      if (fotoPath != null) 'foto_path': fotoPath,
+    };
+    if (v.isEmpty) return;
+    await (await db).update('users', v, where: 'id=?', whereArgs: [id]);
+  }
+
+  // ===================== KARYAWAN (CRUD) =====================
+  Future<List<Karyawan>> getKaryawan([String q = '']) async {
+    final l = '%${q.trim()}%';
+    final r = await (await db).rawQuery('''
+      SELECT k.*, u.username FROM karyawan k
+      JOIN users u ON u.id = k.user_id
+      WHERE k.nama LIKE ? OR k.jabatan LIKE ? OR u.username LIKE ? OR k.no_hp LIKE ?
+      ORDER BY k.nama COLLATE NOCASE''', [l, l, l, l]);
+    return r.map(Karyawan.fromMap).toList();
+  }
+
+  Future<void> insertKaryawan(Karyawan k, String password) async {
+    await (await db).transaction((txn) async {
+      final uid = await txn.insert('users', {
+        'username': k.username.trim().toLowerCase(),
+        'password': hash(password),
+        'nama': k.nama,
+        'no_hp': k.noHp,
+        'alamat': k.alamat,
+        'role': 'karyawan',
+        'foto_path': k.fotoPath,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      await txn.insert('karyawan', {...k.toMap(), 'user_id': uid});
+    });
+  }
+
+  Future<void> updateKaryawan(Karyawan k, {String? passwordBaru}) async {
+    await (await db).transaction((txn) async {
+      await txn.update('karyawan', k.toMap(), where: 'id=?', whereArgs: [k.id]);
+      await txn.update(
+        'users',
+        {
+          'nama': k.nama,
+          'no_hp': k.noHp,
+          'alamat': k.alamat,
+          'foto_path': k.fotoPath,
+          if (passwordBaru != null) 'password': hash(passwordBaru),
+        },
+        where: 'id=?',
+        whereArgs: [k.userId],
+      );
+    });
+  }
+
+  Future<void> deleteKaryawan(Karyawan k) async {
+    await (await db).transaction((txn) async {
+      await txn.delete('karyawan', where: 'id=?', whereArgs: [k.id]);
+      await txn.delete('users', where: 'id=?', whereArgs: [k.userId]);
+    });
+  }
+
+  // ===================== LAYANAN (CRUD) =====================
+  Future<List<Layanan>> getLayanan({String q = '', bool hanyaAktif = false}) async {
+    final r = await (await db).query('layanan',
+        where: hanyaAktif ? 'nama LIKE ? AND aktif=1' : 'nama LIKE ?',
+        whereArgs: ['%${q.trim()}%'],
+        orderBy: 'nama COLLATE NOCASE');
+    return r.map(Layanan.fromMap).toList();
+  }
+
+  Future<void> simpanLayanan(Layanan l) async {
+    final d = await db;
+    if (l.id == null) {
+      await d.insert('layanan', l.toMap());
+    } else {
+      await d.update('layanan', l.toMap(), where: 'id=?', whereArgs: [l.id]);
+    }
+  }
+
+  Future<void> deleteLayanan(int id) async =>
+      (await db).delete('layanan', where: 'id=?', whereArgs: [id]);
+
+  // ===================== PELANGGAN =====================
+  Future<List<User>> getPelanggan([String q = '']) async {
+    final l = '%${q.trim()}%';
+    final r = await (await db).rawQuery('''
+      SELECT u.*, (SELECT COUNT(*) FROM pesanan p WHERE p.pelanggan_id=u.id) AS jml_pesanan
+      FROM users u
+      WHERE u.role='pelanggan' AND (u.nama LIKE ? OR u.username LIKE ? OR u.no_hp LIKE ?)
+      ORDER BY u.nama COLLATE NOCASE''', [l, l, l]);
+    return r.map(User.fromMap).toList();
+  }
+
+  Future<void> updatePelanggan(User u, {String? passwordBaru}) async {
+    await (await db).update(
+      'users',
+      {
+        'nama': u.nama,
+        'no_hp': u.noHp,
+        'alamat': u.alamat,
+        if (passwordBaru != null) 'password': hash(passwordBaru),
+      },
+      where: 'id=?',
+      whereArgs: [u.id],
+    );
+  }
+
+  Future<void> deleteUser(int id) async =>
+      (await db).delete('users', where: 'id=?', whereArgs: [id]);
+
+  // ===================== PROMO (CRUD) =====================
+  Future<List<Promo>> getPromo({bool hanyaAktif = false}) async {
+    final r = await (await db).query('promo', orderBy: 'id DESC');
+    final list = r.map(Promo.fromMap).toList();
+    return hanyaAktif ? list.where((e) => e.berlaku).toList() : list;
+  }
+
+  Future<Promo?> getPromoByKode(String kode) async {
+    final r = await (await db).query('promo',
+        where: 'UPPER(kode)=?', whereArgs: [kode.trim().toUpperCase()], limit: 1);
+    if (r.isEmpty) return null;
+    final p = Promo.fromMap(r.first);
+    return p.berlaku ? p : null;
+  }
+
+  Future<void> simpanPromo(Promo pr) async {
+    final d = await db;
+    if (pr.id == null) {
+      await d.insert('promo', pr.toMap());
+    } else {
+      await d.update('promo', pr.toMap(), where: 'id=?', whereArgs: [pr.id]);
+    }
+  }
+
+  Future<bool> kodePromoAda(String kode, {int? exceptId}) async {
+    final r = await (await db).query('promo',
+        columns: ['id'],
+        where: exceptId == null ? 'UPPER(kode)=?' : 'UPPER(kode)=? AND id<>?',
+        whereArgs: exceptId == null
+            ? [kode.trim().toUpperCase()]
+            : [kode.trim().toUpperCase(), exceptId]);
+    return r.isNotEmpty;
+  }
+
+  Future<void> deletePromo(int id) async =>
+      (await db).delete('promo', where: 'id=?', whereArgs: [id]);
+
+  // ===================== PESANAN =====================
+  static const _selectPesanan = '''
+    SELECT p.*, u.nama AS pelanggan_nama, u.no_hp AS pelanggan_hp, k.nama AS karyawan_nama
+    FROM pesanan p
+    JOIN users u ON u.id = p.pelanggan_id
+    LEFT JOIN karyawan k ON k.id = p.karyawan_id''';
+
+  Future<List<Pesanan>> getPesanan(
+      {int? pelangganId, String q = '', String? status, int? limit}) async {
+    final where = <String>[];
+    final args = <Object?>[];
+    if (pelangganId != null) {
+      where.add('p.pelanggan_id=?');
+      args.add(pelangganId);
+    }
+    if (status != null) {
+      where.add('p.status=?');
+      args.add(status);
+    }
+    if (q.trim().isNotEmpty) {
+      where.add('(p.kode LIKE ? OR u.nama LIKE ? OR u.no_hp LIKE ?)');
+      final l = '%${q.trim()}%';
+      args.addAll([l, l, l]);
+    }
+    final sql = '$_selectPesanan '
+        '${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} '
+        'ORDER BY p.id DESC ${limit != null ? 'LIMIT $limit' : ''}';
+    final r = await (await db).rawQuery(sql, args);
+    return r.map(Pesanan.fromMap).toList();
+  }
+
+  Future<List<PesananItem>> getItems(int pesananId) async {
+    final r = await (await db)
+        .query('pesanan_item', where: 'pesanan_id=?', whereArgs: [pesananId]);
+    return r.map(PesananItem.fromMap).toList();
+  }
+
+  Future<Pesanan?> getPesananById(int id) async {
+    final r = await (await db).rawQuery('$_selectPesanan WHERE p.id=?', [id]);
+    if (r.isEmpty) return null;
+    final p = Pesanan.fromMap(r.first);
+    p.items = await getItems(id);
+    return p;
+  }
+
+  Future<int> insertPesanan(Pesanan p) async {
+    return (await db).transaction((txn) async {
+      final now = DateTime.now();
+      final prefix = 'CR-${now.year}${two(now.month)}${two(now.day)}';
+      final c = Sqflite.firstIntValue(await txn.rawQuery(
+              'SELECT COUNT(*) FROM pesanan WHERE kode LIKE ?', ['$prefix-%'])) ??
+          0;
+      final kode = '$prefix-${(c + 1).toString().padLeft(3, '0')}';
+      final id = await txn.insert('pesanan', {
+        'kode': kode,
+        'pelanggan_id': p.pelangganId,
+        'karyawan_id': p.karyawanId,
+        'tanggal': now.toIso8601String(),
+        'status': 'Diterima',
+        'metode': p.metode,
+        'alamat': p.alamat,
+        'catatan': p.catatan,
+        'promo_kode': p.promoKode,
+        'diskon': p.diskon,
+        'ongkir': p.ongkir,
+        'total': p.total,
+        'latitude': p.latitude,
+        'longitude': p.longitude,
+        'foto_path': p.fotoPath,
+      });
+      for (final it in p.items) {
+        await txn.insert('pesanan_item', it.toMap(id));
+      }
+      return id;
+    });
+  }
+
+  Future<void> updateStatus(int id, String status, {int? staffUserId}) async {
+    final d = await db;
+    int? kid;
+    if (staffUserId != null) {
+      final r = await d.query('karyawan',
+          columns: ['id'], where: 'user_id=?', whereArgs: [staffUserId]);
+      if (r.isNotEmpty) kid = r.first['id'] as int;
+    }
+    await d.update('pesanan', {'status': status, if (kid != null) 'karyawan_id': kid},
+        where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<void> deletePesanan(int id) async =>
+      (await db).delete('pesanan', where: 'id=?', whereArgs: [id]);
+
+  Future<Map<String, int>> statistik({int? pelangganId}) async {
+    final d = await db;
+    final w = pelangganId == null ? '' : ' AND pelanggan_id=$pelangganId';
+    Future<int> n(String sql) async =>
+        Sqflite.firstIntValue(await d.rawQuery(sql)) ?? 0;
+    return {
+      'total': await n('SELECT COUNT(*) FROM pesanan WHERE 1=1$w'),
+      'proses': await n(
+          "SELECT COUNT(*) FROM pesanan WHERE status IN ('Diterima','Dicuci','Disetrika','Siap Diambil')$w"),
+      'selesai': await n("SELECT COUNT(*) FROM pesanan WHERE status='Selesai'$w"),
+      'pendapatan':
+          await n("SELECT COALESCE(SUM(total),0) FROM pesanan WHERE status='Selesai'$w"),
+      'pelanggan': await n("SELECT COUNT(*) FROM users WHERE role='pelanggan'"),
+    };
+  }
+}

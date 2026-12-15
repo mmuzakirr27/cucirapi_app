@@ -1,0 +1,58 @@
+name: cucirapi
+description: Cucirapi - aplikasi manajemen laundry (Flutter + SQLite).
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  sqflite: ^2.3.3
+  sqflite_common_ffi_web: ^1.0.0
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  crypto: ^3.0.5
+  geolocator: ^13.0.1
+  url_launcher: ^6.3.0
+  image_picker: ^1.1.2
+  pdf: ^3.11.1
+  printing: ^5.13.2
+  share_plus: ^10.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+  flutter_native_splash: ^2.4.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+
+# Logo aplikasi (Android, iOS, Web) -> jalankan: dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/logo.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#1151CF"
+  adaptive_icon_foreground: "assets/images/icon_foreground.png"
+  web:
+    generate: true
+    image_path: "assets/images/logo.png"
+    background_color: "#1151CF"
+    theme_color: "#1151CF"
+
+# Splash bawaan sistem -> jalankan: dart run flutter_native_splash:create
+flutter_native_splash:
+  color: "#1151CF"
+  image: assets/images/logo_white.png
+  android_12:
+    color: "#1151CF"
+    image: assets/images/icon_foreground.png
