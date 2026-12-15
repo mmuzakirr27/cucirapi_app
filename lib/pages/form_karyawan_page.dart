@@ -19,7 +19,8 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
   late final _jabatan = TextEditingController(text: widget.karyawan?.jabatan);
   late final _hp = TextEditingController(text: widget.karyawan?.noHp);
   late final _alamat = TextEditingController(text: widget.karyawan?.alamat);
-  late final _gaji = TextEditingController(text: widget.karyawan == null ? '' : '${widget.karyawan!.gaji}');
+  late final _gaji = TextEditingController(
+      text: widget.karyawan == null ? '' : '${widget.karyawan!.gaji}');
   late final _user = TextEditingController(text: widget.karyawan?.username);
   final _pass = TextEditingController();
   late bool _aktif = widget.karyawan?.aktif ?? true;
@@ -60,7 +61,8 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
         fotoPath: _foto,
       );
       if (_edit) {
-        await db.updateKaryawan(k, passwordBaru: _pass.text.isEmpty ? null : _pass.text);
+        await db.updateKaryawan(k,
+            passwordBaru: _pass.text.isEmpty ? null : _pass.text);
       } else {
         if (await db.usernameAda(k.username)) {
           if (mounted) snack(context, 'Username sudah dipakai', error: true);
@@ -91,13 +93,14 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
               },
               child: Stack(children: [
                 Avatar(nama: _nama.text, foto: _foto, radius: 48),
-                Positioned(
+                const Positioned(
                   right: 0,
                   bottom: 0,
                   child: CircleAvatar(
                     radius: 16,
                     backgroundColor: AppColors.primary,
-                    child: const Icon(Icons.camera_alt_rounded, size: 16, color: Colors.white),
+                    child: Icon(Icons.camera_alt_rounded,
+                        size: 16, color: Colors.white),
                   ),
                 ),
               ]),
@@ -108,41 +111,57 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
             controller: _nama,
             textCapitalization: TextCapitalization.words,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(labelText: 'Nama lengkap', prefixIcon: Icon(Icons.person_rounded)),
-            validator: (v) => (v == null || v.trim().length < 3) ? 'Nama minimal 3 karakter' : null,
+            decoration: const InputDecoration(
+                labelText: 'Nama lengkap',
+                prefixIcon: Icon(Icons.person_rounded)),
+            validator: (v) => (v == null || v.trim().length < 3)
+                ? 'Nama minimal 3 karakter'
+                : null,
           ),
           const SizedBox(height: 14),
           TextFormField(
             controller: _jabatan,
-            decoration: const InputDecoration(labelText: 'Jabatan', prefixIcon: Icon(Icons.work_rounded)),
-            validator: (v) => (v == null || v.trim().isEmpty) ? 'Jabatan wajib diisi' : null,
+            decoration: const InputDecoration(
+                labelText: 'Jabatan', prefixIcon: Icon(Icons.work_rounded)),
+            validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Jabatan wajib diisi' : null,
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
             for (final j in ['Kasir', 'Operator Cuci', 'Setrika', 'Kurir'])
-              ActionChip(label: Text(j), onPressed: () => setState(() => _jabatan.text = j)),
+              ActionChip(
+                  label: Text(j),
+                  onPressed: () => setState(() => _jabatan.text = j)),
           ]),
           const SizedBox(height: 14),
           TextFormField(
             controller: _hp,
             keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(labelText: 'Nomor HP', prefixIcon: Icon(Icons.phone_rounded)),
+            decoration: const InputDecoration(
+                labelText: 'Nomor HP', prefixIcon: Icon(Icons.phone_rounded)),
             validator: (v) =>
-                RegExp(r'^[0-9+]{9,15}$').hasMatch((v ?? '').trim()) ? null : 'Nomor HP 9-15 digit',
+                RegExp(r'^[0-9+]{9,15}$').hasMatch((v ?? '').trim())
+                    ? null
+                    : 'Nomor HP 9-15 digit',
           ),
           const SizedBox(height: 14),
           TextFormField(
             controller: _alamat,
             maxLines: 2,
-            decoration: const InputDecoration(labelText: 'Alamat', prefixIcon: Icon(Icons.place_rounded)),
-            validator: (v) => (v == null || v.trim().length < 5) ? 'Alamat wajib diisi' : null,
+            decoration: const InputDecoration(
+                labelText: 'Alamat', prefixIcon: Icon(Icons.place_rounded)),
+            validator: (v) => (v == null || v.trim().length < 5)
+                ? 'Alamat wajib diisi'
+                : null,
           ),
           const SizedBox(height: 14),
           TextFormField(
             controller: _gaji,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(labelText: 'Gaji per bulan (Rp)', prefixIcon: Icon(Icons.payments_rounded)),
+            decoration: const InputDecoration(
+                labelText: 'Gaji per bulan (Rp)',
+                prefixIcon: Icon(Icons.payments_rounded)),
             validator: (v) {
               final n = int.tryParse(v ?? '');
               if (n == null) return 'Gaji wajib diisi (angka)';
@@ -151,31 +170,41 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
             },
           ),
           const SizedBox(height: 22),
-          const Text('Akun login', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const Text('Akun login',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           const SizedBox(height: 10),
           TextFormField(
             controller: _user,
             enabled: !_edit,
-            decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.alternate_email_rounded)),
-            validator: (v) => RegExp(r'^[a-zA-Z0-9_.]{4,20}$').hasMatch((v ?? '').trim())
-                ? null
-                : '4-20 karakter: huruf, angka, _ atau .',
+            decoration: const InputDecoration(
+                labelText: 'Username',
+                prefixIcon: Icon(Icons.alternate_email_rounded)),
+            validator: (v) =>
+                RegExp(r'^[a-zA-Z0-9_.]{4,20}$').hasMatch((v ?? '').trim())
+                    ? null
+                    : '4-20 karakter: huruf, angka, _ atau .',
           ),
           const SizedBox(height: 14),
           TextFormField(
             controller: _pass,
             obscureText: _hide,
             decoration: InputDecoration(
-              labelText: _edit ? 'Password baru (kosongkan jika tidak diganti)' : 'Password',
+              labelText: _edit
+                  ? 'Password baru (kosongkan jika tidak diganti)'
+                  : 'Password',
               prefixIcon: const Icon(Icons.lock_rounded),
               suffixIcon: IconButton(
                 onPressed: () => setState(() => _hide = !_hide),
-                icon: Icon(_hide ? Icons.visibility_rounded : Icons.visibility_off_rounded),
+                icon: Icon(_hide
+                    ? Icons.visibility_rounded
+                    : Icons.visibility_off_rounded),
               ),
             ),
             validator: (v) {
               if (_edit && (v == null || v.isEmpty)) return null;
-              return (v == null || v.length < 6) ? 'Password minimal 6 karakter' : null;
+              return (v == null || v.length < 6)
+                  ? 'Password minimal 6 karakter'
+                  : null;
             },
           ),
           const SizedBox(height: 8),
@@ -183,13 +212,18 @@ class _FormKaryawanPageState extends State<FormKaryawanPage> {
             contentPadding: EdgeInsets.zero,
             value: _aktif,
             onChanged: (v) => setState(() => _aktif = v),
-            title: const Text('Karyawan aktif', style: TextStyle(fontWeight: FontWeight.w600)),
+            title: const Text('Karyawan aktif',
+                style: TextStyle(fontWeight: FontWeight.w600)),
           ),
           const SizedBox(height: 16),
           FilledButton(
             onPressed: _saving ? null : _simpan,
             child: _saving
-                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2.4, color: Colors.white))
                 : Text(_edit ? 'Simpan perubahan' : 'Tambah karyawan'),
           ),
           const SizedBox(height: 20),

@@ -8,8 +8,21 @@ import 'package:path_provider/path_provider.dart';
 
 import '../theme/app_theme.dart';
 
-const statusList = ['Diterima', 'Dicuci', 'Disetrika', 'Siap Diambil', 'Selesai', 'Dibatalkan'];
-const alurStatus = ['Diterima', 'Dicuci', 'Disetrika', 'Siap Diambil', 'Selesai'];
+const statusList = [
+  'Diterima',
+  'Dicuci',
+  'Disetrika',
+  'Siap Diambil',
+  'Selesai',
+  'Dibatalkan'
+];
+const alurStatus = [
+  'Diterima',
+  'Dicuci',
+  'Disetrika',
+  'Siap Diambil',
+  'Selesai'
+];
 const metodeBayarList = ['Tunai', 'QRIS', 'Transfer'];
 
 IconData ikonMetodeBayar(String m) {
@@ -61,7 +74,8 @@ void snack(BuildContext c, String m, {bool error = false}) {
   ScaffoldMessenger.of(c)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
-        content: Text(m), backgroundColor: error ? AppColors.danger : AppColors.ink));
+        content: Text(m),
+        backgroundColor: error ? AppColors.danger : AppColors.ink));
 }
 
 String pesanError(Object e) => e.toString().replaceFirst('Exception: ', '');
@@ -75,11 +89,14 @@ Future<bool> konfirmasi(BuildContext c, String judul, String isi,
       title: Text(judul),
       content: Text(isi),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal')),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, true),
           style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger, minimumSize: const Size(90, 44)),
+              backgroundColor: AppColors.danger,
+              minimumSize: const Size(90, 44)),
           child: Text(aksi),
         ),
       ],
@@ -93,7 +110,8 @@ class AppLogo extends StatelessWidget {
   const AppLogo({super.key, this.width = 200});
   @override
   Widget build(BuildContext context) =>
-      Image.asset('assets/images/logo_white.png', width: width, fit: BoxFit.contain);
+      Image.asset('assets/images/logo_white.png',
+          width: width, fit: BoxFit.contain);
 }
 
 /// Ikon bergaya "soft badge": kotak membulat tint + ikon rounded (minimalis & konsisten).
@@ -101,13 +119,14 @@ class IconBadge extends StatelessWidget {
   final IconData icon;
   final Color color;
   final double size;
-  const IconBadge(this.icon, {super.key, this.color = AppColors.primary, this.size = 44});
+  const IconBadge(this.icon,
+      {super.key, this.color = AppColors.primary, this.size = 44});
   @override
   Widget build(BuildContext context) => Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: color.withOpacity(.12),
+          color: color.withValues(alpha: .12),
           borderRadius: BorderRadius.circular(size * .34),
         ),
         child: Icon(icon, color: color, size: size * .52),
@@ -123,11 +142,14 @@ class StatusChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-          color: c.withOpacity(.12), borderRadius: BorderRadius.circular(20)),
+          color: c.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(20)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(ikonStatus(status), size: 14, color: c),
         const SizedBox(width: 5),
-        Text(status, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text(status,
+            style:
+                TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700)),
       ]),
     );
   }
@@ -209,7 +231,11 @@ class Kartu extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   final VoidCallback? onTap;
-  const Kartu({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.onTap});
+  const Kartu(
+      {super.key,
+      required this.child,
+      this.padding = const EdgeInsets.all(16),
+      this.onTap});
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -237,7 +263,13 @@ class FotoView extends StatelessWidget {
   final double? width, height;
   final BoxFit fit;
   final Widget? placeholder;
-  const FotoView({super.key, this.path, this.width, this.height, this.fit = BoxFit.cover, this.placeholder});
+  const FotoView(
+      {super.key,
+      this.path,
+      this.width,
+      this.height,
+      this.fit = BoxFit.cover,
+      this.placeholder});
 
   @override
   Widget build(BuildContext context) {
@@ -258,9 +290,15 @@ class FotoView extends StatelessWidget {
       }
     }
     return kIsWeb
-        ? Image.network(path!, width: width, height: height, fit: fit,
+        ? Image.network(path!,
+            width: width,
+            height: height,
+            fit: fit,
             errorBuilder: (_, __, ___) => ph)
-        : Image.file(File(path!), width: width, height: height, fit: fit,
+        : Image.file(File(path!),
+            width: width,
+            height: height,
+            fit: fit,
             errorBuilder: (_, __, ___) => ph);
   }
 }
@@ -275,17 +313,23 @@ class Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final inisial = nama.trim().isEmpty ? '?' : nama.trim()[0].toUpperCase();
     final ph = Container(
-      color: AppColors.primary.withOpacity(.12),
+      color: AppColors.primary.withValues(alpha: .12),
       alignment: Alignment.center,
       child: Text(inisial,
           style: TextStyle(
-              color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: radius * .8)),
+              color: AppColors.primary,
+              fontWeight: FontWeight.w800,
+              fontSize: radius * .8)),
     );
     return ClipOval(
         child: SizedBox(
             width: radius * 2,
             height: radius * 2,
-            child: FotoView(path: foto, width: radius * 2, height: radius * 2, placeholder: ph)));
+            child: FotoView(
+                path: foto,
+                width: radius * 2,
+                height: radius * 2,
+                placeholder: ph)));
   }
 }
 
@@ -311,18 +355,21 @@ Future<String?> pilihFoto(BuildContext context) async {
   );
   if (src == null) return null;
   try {
-    final x = await ImagePicker().pickImage(source: src, imageQuality: 70, maxWidth: 1280);
+    final x = await ImagePicker()
+        .pickImage(source: src, imageQuality: 70, maxWidth: 1280);
     if (x == null) return null;
     if (kIsWeb) {
       final bytes = await x.readAsBytes();
       return 'data:image/jpeg;base64,${base64Encode(bytes)}';
     }
     final dir = await getApplicationDocumentsDirectory();
-    final dest = '${dir.path}/foto_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    final dest =
+        '${dir.path}/foto_${DateTime.now().millisecondsSinceEpoch}.jpg';
     await File(x.path).copy(dest);
     return dest;
   } catch (_) {
-    if (context.mounted) snack(context, 'Tidak dapat mengakses kamera/galeri', error: true);
+    if (context.mounted)
+      snack(context, 'Tidak dapat mengakses kamera/galeri', error: true);
     return null;
   }
 }
@@ -333,7 +380,9 @@ Widget judulSeksi(String t, {Widget? aksi}) => Padding(
         Expanded(
             child: Text(t,
                 style: const TextStyle(
-                    fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.ink))),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink))),
         if (aksi != null) aksi,
       ]),
     );

@@ -37,9 +37,16 @@ class PesananItem {
 
 class Pesanan {
   int? id, karyawanId;
-  String kode, pelangganNama, pelangganHp, tanggal, status, metode, alamat, catatan;
+  String kode,
+      pelangganNama,
+      pelangganHp,
+      tanggal,
+      status,
+      metode,
+      alamat,
+      catatan;
   String statusBayar;
-  int pelangganId, diskon, ongkir, total, jumlahBayar;
+  int pelangganId, diskon, ongkir, total, jumlahBayar, poinDipakai, poinDidapat;
   String? karyawanNama, fotoPath, promoKode, metodeBayar;
   double? latitude, longitude;
   List<PesananItem> items;
@@ -67,6 +74,8 @@ class Pesanan {
     this.statusBayar = 'Belum Lunas',
     this.metodeBayar,
     this.jumlahBayar = 0,
+    this.poinDipakai = 0,
+    this.poinDidapat = 0,
     List<PesananItem>? items,
   }) : items = items ?? [];
 
@@ -99,5 +108,7 @@ class Pesanan {
         statusBayar: (m['status_bayar'] ?? 'Belum Lunas') as String,
         metodeBayar: m['metode_bayar'] as String?,
         jumlahBayar: (m['jumlah_bayar'] as num?)?.toInt() ?? 0,
+        poinDipakai: (m['poin_dipakai'] as num?)?.toInt() ?? 0,
+        poinDidapat: (m['poin_didapat'] as num?)?.toInt() ?? 0,
       );
 }

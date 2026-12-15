@@ -14,9 +14,11 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..forward();
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1300))
+    ..forward();
 
   @override
   void initState() {
@@ -36,7 +38,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       transitionDuration: const Duration(milliseconds: 500),
       pageBuilder: (_, __, ___) =>
           user == null ? const LoginPage() : const MainNavigationPage(),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+      transitionsBuilder: (_, a, __, child) =>
+          FadeTransition(opacity: a, child: child),
     ));
   }
 
@@ -57,16 +60,17 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
             opacity: CurvedAnimation(parent: _c, curve: Curves.easeIn),
             child: ScaleTransition(
               scale: Tween<double>(begin: .7, end: 1).animate(anim),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const AppLogo(width: 300),
-                const SizedBox(height: 36),
-                const SizedBox(
+              child: const Column(mainAxisSize: MainAxisSize.min, children: [
+                AppLogo(width: 300),
+                SizedBox(height: 36),
+                SizedBox(
                   width: 30,
                   height: 30,
-                  child: CircularProgressIndicator(strokeWidth: 3, color: AppColors.accent),
+                  child: CircularProgressIndicator(
+                      strokeWidth: 3, color: AppColors.accent),
                 ),
-                const SizedBox(height: 14),
-                const Text('Menyiapkan cucian bersihmu...',
+                SizedBox(height: 14),
+                Text('Menyiapkan cucian bersihmu...',
                     style: TextStyle(color: Colors.white70, fontSize: 13)),
               ]),
             ),

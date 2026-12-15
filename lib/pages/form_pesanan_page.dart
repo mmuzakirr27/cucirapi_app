@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../helpers/database_helper.dart';
 import '../helpers/format.dart';
 import '../helpers/location_helper.dart';
+import '../helpers/session_helper.dart';
 import '../models/layanan.dart';
 import '../models/pesanan.dart';
 import '../models/promo.dart';
@@ -10,7 +11,7 @@ import '../models/user.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
-/// Form pesanan baru: relasi pelanggan + layanan, GPS, kamera, kode promo.
+/// Form pesanan baru: relasi pelanggan + layanan, GPS, kamera, kode promo, tukar poin.
 class FormPesananPage extends StatefulWidget {
   final User user;
   const FormPesananPage({super.key, required this.user});
@@ -20,6 +21,7 @@ class FormPesananPage extends StatefulWidget {
 
 class _FormPesananPageState extends State<FormPesananPage> {
   static const _ongkirJemput = 5000;
+  static const _nilaiPerPoin = 500; // 1 poin = potongan Rp500
 
   List<Layanan> _layanan = [];
   final Map<int, double> _qty = {};
@@ -32,6 +34,7 @@ class _FormPesananPageState extends State<FormPesananPage> {
   double? _lat, _lng;
   String? _foto;
   Promo? _promo;
+  bool _pakaiPoin = false;
   bool _gps = false, _saving = false;
 
   @override
@@ -40,6 +43,9 @@ class _FormPesananPageState extends State<FormPesananPage> {
     if (widget.user.isPelanggan) {
       _pelanggan = widget.user;
       _alamat.text = widget.user.alamat;
+      DatabaseHelper.instance.getUserById(widget.user.id!).then((u) {
+        if (mounted && u != null) setState(() => _pelanggan = u);
+      });
     }
     DatabaseHelper.instance.getLayanan(hanyaAktif: true).then((v) {
       if (mounted) setState(() => _layanan = v);
@@ -62,9 +68,21 @@ class _FormPesananPageState extends State<FormPesananPage> {
     return s;
   }
 
-  int get _diskon => _promo == null ? 0 : (_subtotal * _promo!.diskonPersen / 100).round();
   int get _ongkir => _metode == 'Antar Jemput' ? _ongkirJemput : 0;
-  int get _total => _subtotal - _diskon + _ongkir;
+  int get _diskonPromo =>
+      _promo == null ? 0 : (_subtotal * _promo!.diskonPersen / 100).round();
+  int get _tagihanSebelumPoin =>
+      (_subtotal - _diskonPromo + _ongkir).clamp(0, 999999999);
+  int get _maksPoinBisaDipakai {
+    final saldo = _pelanggan?.poin ?? 0;
+    final maksDariTagihan = _tagihanSebelumPoin ~/ _nilaiPerPoin;
+    return saldo < maksDariTagihan ? saldo : maksDariTagihan;
+  }
+
+  int get _poinDipakai => _pakaiPoin ? _maksPoinBisaDipakai : 0;
+  int get _potonganPoin => _poinDipakai * _nilaiPerPoin;
+  int get _diskon => _diskonPromo + _potonganPoin;
+  int get _total => (_subtotal - _diskon + _ongkir).clamp(0, 999999999);
 
   Future<void> _pilihPelanggan() async {
     final u = await showModalBottomSheet<User>(
@@ -75,6 +93,7 @@ class _FormPesananPageState extends State<FormPesananPage> {
     if (u != null) {
       setState(() {
         _pelanggan = u;
+        _pakaiPoin = false;
         if (_alamat.text.isEmpty) _alamat.text = u.alamat;
       });
     }
@@ -127,7 +146,12 @@ class _FormPesananPageState extends State<FormPesananPage> {
       final items = [
         for (final l in _layanan)
           if ((_qty[l.id] ?? 0) > 0)
-            PesananItem(layananId: l.id, nama: l.nama, satuan: l.satuan, qty: _qty[l.id]!, harga: l.harga)
+            PesananItem(
+                layananId: l.id,
+                nama: l.nama,
+                satuan: l.satuan,
+                qty: _qty[l.id]!,
+                harga: l.harga)
       ];
       final p = Pesanan(
         pelangganId: _pelanggan!.id!,
@@ -142,9 +166,11 @@ class _FormPesananPageState extends State<FormPesananPage> {
         ongkir: _ongkir,
         total: _total,
         metodeBayar: _metodeBayar,
+        poinDipakai: _poinDipakai,
         items: items,
       );
       await DatabaseHelper.instance.insertPesanan(p);
+      if (widget.user.isPelanggan) await AppSession.refresh();
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
@@ -167,11 +193,18 @@ class _FormPesananPageState extends State<FormPesananPage> {
             child: Row(children: [
               _pelanggan == null
                   ? const IconBadge(Icons.person_search_rounded)
-                  : Avatar(nama: _pelanggan!.nama, foto: _pelanggan!.fotoPath, radius: 22),
+                  : Avatar(
+                      nama: _pelanggan!.nama,
+                      foto: _pelanggan!.fotoPath,
+                      radius: 22),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(_pelanggan?.nama ?? 'Pilih pelanggan',
-                    style: TextStyle(fontWeight: FontWeight.w700, color: _pelanggan == null ? AppColors.muted : AppColors.ink)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: _pelanggan == null
+                            ? AppColors.muted
+                            : AppColors.ink)),
               ),
               const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
             ]),
@@ -179,7 +212,8 @@ class _FormPesananPageState extends State<FormPesananPage> {
         ],
         judulSeksi('Pilih layanan'),
         if (_layanan.isEmpty)
-          const EmptyState(Icons.local_laundry_service_rounded, 'Belum ada layanan aktif.')
+          const EmptyState(
+              Icons.local_laundry_service_rounded, 'Belum ada layanan aktif.')
         else
           for (final l in _layanan)
             Kartu(
@@ -188,11 +222,17 @@ class _FormPesananPageState extends State<FormPesananPage> {
                 const IconBadge(Icons.local_laundry_service_rounded, size: 40),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(l.nama, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    Text('${rupiah(l.harga)} / ${l.satuan}  -  ${l.estimasiHari} hari',
-                        style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
-                  ]),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l.nama,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(
+                            '${rupiah(l.harga)} / ${l.satuan}  -  ${l.estimasiHari} hari',
+                            style: const TextStyle(
+                                color: AppColors.muted, fontSize: 12.5)),
+                      ]),
                 ),
                 IconButton(
                   onPressed: (_qty[l.id] ?? 0) <= 0
@@ -207,11 +247,15 @@ class _FormPesananPageState extends State<FormPesananPage> {
                 SizedBox(
                   width: 34,
                   child: Text(qtyText(_qty[l.id] ?? 0),
-                      textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 16)),
                 ),
                 IconButton(
-                  onPressed: () => setState(() => _qty[l.id!] = (_qty[l.id] ?? 0) + (l.satuan == 'kg' ? .5 : 1.0)),
-                  icon: const Icon(Icons.add_circle_rounded, color: AppColors.primary),
+                  onPressed: () => setState(() => _qty[l.id!] =
+                      (_qty[l.id] ?? 0) + (l.satuan == 'kg' ? .5 : 1.0)),
+                  icon: const Icon(Icons.add_circle_rounded,
+                      color: AppColors.primary),
                 ),
               ]),
             ),
@@ -225,10 +269,16 @@ class _FormPesananPageState extends State<FormPesananPage> {
                   showCheckmark: false,
                   selected: _metode == m,
                   selectedColor: AppColors.primary,
-                  avatar: Icon(m == 'Antar Jemput' ? Icons.delivery_dining_rounded : Icons.storefront_rounded,
-                      size: 20, color: _metode == m ? Colors.white : AppColors.primary),
+                  avatar: Icon(
+                      m == 'Antar Jemput'
+                          ? Icons.delivery_dining_rounded
+                          : Icons.storefront_rounded,
+                      size: 20,
+                      color: _metode == m ? Colors.white : AppColors.primary),
                   label: Text(m),
-                  labelStyle: TextStyle(color: _metode == m ? Colors.white : AppColors.ink, fontWeight: FontWeight.w700),
+                  labelStyle: TextStyle(
+                      color: _metode == m ? Colors.white : AppColors.ink,
+                      fontWeight: FontWeight.w700),
                   onSelected: (_) => setState(() => _metode = m),
                 ),
               ),
@@ -239,7 +289,9 @@ class _FormPesananPageState extends State<FormPesananPage> {
           TextField(
             controller: _alamat,
             maxLines: 2,
-            decoration: const InputDecoration(labelText: 'Alamat jemput', prefixIcon: Icon(Icons.place_rounded)),
+            decoration: const InputDecoration(
+                labelText: 'Alamat jemput',
+                prefixIcon: Icon(Icons.place_rounded)),
           ),
           const SizedBox(height: 10),
           Row(children: [
@@ -247,9 +299,13 @@ class _FormPesananPageState extends State<FormPesananPage> {
               child: OutlinedButton.icon(
                 onPressed: _gps ? null : _ambilLokasi,
                 icon: _gps
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.my_location_rounded),
-                label: Text(_lat == null ? 'Ambil lokasi GPS' : 'Perbarui lokasi'),
+                label:
+                    Text(_lat == null ? 'Ambil lokasi GPS' : 'Perbarui lokasi'),
               ),
             ),
             if (_lat != null) ...[
@@ -264,8 +320,10 @@ class _FormPesananPageState extends State<FormPesananPage> {
           if (_lat != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('Koordinat: ${_lat!.toStringAsFixed(5)}, ${_lng!.toStringAsFixed(5)}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              child: Text(
+                  'Koordinat: ${_lat!.toStringAsFixed(5)}, ${_lng!.toStringAsFixed(5)}',
+                  style:
+                      const TextStyle(color: AppColors.muted, fontSize: 12.5)),
             ),
         ],
         judulSeksi('Foto kondisi cucian (opsional)'),
@@ -278,15 +336,19 @@ class _FormPesananPageState extends State<FormPesananPage> {
           child: _foto == null
               ? const SizedBox(
                   height: 90,
-                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    IconBadge(Icons.camera_alt_rounded, size: 42),
-                    SizedBox(width: 12),
-                    Text('Ketuk untuk ambil foto', style: TextStyle(color: AppColors.muted)),
-                  ]),
+                  child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        IconBadge(Icons.camera_alt_rounded, size: 42),
+                        SizedBox(width: 12),
+                        Text('Ketuk untuk ambil foto',
+                            style: TextStyle(color: AppColors.muted)),
+                      ]),
                 )
               : ClipRRect(
                   borderRadius: BorderRadius.circular(14),
-                  child: FotoView(path: _foto, height: 170, width: double.infinity),
+                  child: FotoView(
+                      path: _foto, height: 170, width: double.infinity),
                 ),
         ),
         judulSeksi('Metode pembayaran'),
@@ -315,7 +377,9 @@ class _FormPesananPageState extends State<FormPesananPage> {
             child: TextField(
               controller: _kode,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Masukkan kode', prefixIcon: Icon(Icons.local_offer_rounded)),
+              decoration: const InputDecoration(
+                  labelText: 'Masukkan kode',
+                  prefixIcon: Icon(Icons.local_offer_rounded)),
             ),
           ),
           const SizedBox(width: 10),
@@ -325,33 +389,71 @@ class _FormPesananPageState extends State<FormPesananPage> {
             child: const Text('Pakai'),
           ),
         ]),
+        if (_pelanggan != null) ...[
+          judulSeksi('Poin loyalitas'),
+          Kartu(
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Tukar poin (${_pelanggan!.poin} poin)',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(
+                _pelanggan!.poin <= 0
+                    ? 'Belum ada poin. Kumpulkan 1 poin per Rp10.000 saat pesanan selesai.'
+                    : '1 poin = ${rupiah(_nilaiPerPoin)} (hemat ${rupiah(_maksPoinBisaDipakai * _nilaiPerPoin)})',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              ),
+              value: _pakaiPoin && _maksPoinBisaDipakai > 0,
+              onChanged: _maksPoinBisaDipakai <= 0
+                  ? null
+                  : (v) => setState(() => _pakaiPoin = v),
+            ),
+          ),
+        ],
         judulSeksi('Catatan'),
         TextField(
           controller: _catatan,
           maxLines: 2,
-          decoration: const InputDecoration(labelText: 'Catatan untuk petugas', prefixIcon: Icon(Icons.sticky_note_2_rounded)),
+          decoration: const InputDecoration(
+              labelText: 'Catatan untuk petugas',
+              prefixIcon: Icon(Icons.sticky_note_2_rounded)),
         ),
         const SizedBox(height: 24),
       ]),
       bottomNavigationBar: SafeArea(
         child: Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: AppColors.line))),
+          decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: AppColors.line))),
           child: Row(children: [
             Expanded(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_diskon > 0 ? 'Total (hemat ${rupiah(_diskon)})' : 'Total',
-                    style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
-                Text(rupiah(_total),
-                    style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: AppColors.primary)),
-              ]),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        _diskon > 0
+                            ? 'Total (hemat ${rupiah(_diskon)})'
+                            : 'Total',
+                        style: const TextStyle(
+                            color: AppColors.muted, fontSize: 12.5)),
+                    Text(rupiah(_total),
+                        style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary)),
+                  ]),
             ),
             SizedBox(
               width: 170,
               child: FilledButton(
                 onPressed: _saving ? null : _simpan,
                 child: _saving
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2.4, color: Colors.white))
                     : const Text('Simpan Pesanan'),
               ),
             ),
@@ -386,18 +488,23 @@ class _PilihPelangganState extends State<_PilihPelanggan> {
     return SizedBox(
       height: MediaQuery.of(context).size.height * .75,
       child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
         child: Column(children: [
           SearchField(hint: 'Cari nama / no HP pelanggan', onChanged: _cari),
           Expanded(
             child: _list.isEmpty
-                ? const EmptyState(Icons.groups_rounded, 'Pelanggan tidak ditemukan.\nTambahkan lewat menu Kelola > Pelanggan.')
+                ? const EmptyState(Icons.groups_rounded,
+                    'Pelanggan tidak ditemukan.\nTambahkan lewat menu Kelola > Pelanggan.')
                 : ListView.builder(
                     itemCount: _list.length,
                     itemBuilder: (_, i) => ListTile(
-                      leading: Avatar(nama: _list[i].nama, foto: _list[i].fotoPath),
-                      title: Text(_list[i].nama, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text(_list[i].noHp),
+                      leading:
+                          Avatar(nama: _list[i].nama, foto: _list[i].fotoPath),
+                      title: Text(_list[i].nama,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle:
+                          Text('${_list[i].noHp}  •  ${_list[i].poin} poin'),
                       onTap: () => Navigator.pop(context, _list[i]),
                     ),
                   ),

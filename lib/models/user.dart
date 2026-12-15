@@ -2,7 +2,7 @@ class User {
   final int? id;
   final String username, nama, noHp, alamat, role;
   final String? fotoPath;
-  final int jumlahPesanan;
+  final int jumlahPesanan, poin;
 
   const User({
     this.id,
@@ -13,6 +13,7 @@ class User {
     required this.role,
     this.fotoPath,
     this.jumlahPesanan = 0,
+    this.poin = 0,
   });
 
   bool get isAdmin => role == 'admin';
@@ -31,5 +32,6 @@ class User {
         role: m['role'] as String,
         fotoPath: m['foto_path'] as String?,
         jumlahPesanan: (m['jml_pesanan'] ?? 0) as int,
+        poin: (m['poin'] as num?)?.toInt() ?? 0,
       );
 }
