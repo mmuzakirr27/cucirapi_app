@@ -1,5 +1,7 @@
+import 'pesanan_log.dart';
+
 class PesananItem {
-  int? id, layananId;
+  int? id, layananId, estimasiHari;
   String nama, satuan;
   double qty;
   int harga;
@@ -7,6 +9,7 @@ class PesananItem {
   PesananItem({
     this.id,
     this.layananId,
+    this.estimasiHari,
     required this.nama,
     required this.satuan,
     required this.qty,
@@ -36,7 +39,7 @@ class PesananItem {
 }
 
 class Pesanan {
-  int? id, karyawanId;
+  int? id, karyawanId, rating;
   String kode,
       pelangganNama,
       pelangganHp,
@@ -47,9 +50,16 @@ class Pesanan {
       catatan;
   String statusBayar;
   int pelangganId, diskon, ongkir, total, jumlahBayar, poinDipakai, poinDidapat;
-  String? karyawanNama, fotoPath, promoKode, metodeBayar;
+  String? karyawanNama,
+      fotoPath,
+      promoKode,
+      metodeBayar,
+      estimasiSelesai,
+      ulasan,
+      ulasanAt;
   double? latitude, longitude;
   List<PesananItem> items;
+  List<PesananLog> logs;
 
   Pesanan({
     this.id,
@@ -60,6 +70,7 @@ class Pesanan {
     this.karyawanId,
     this.karyawanNama,
     this.tanggal = '',
+    this.estimasiSelesai,
     this.status = 'Diterima',
     this.metode = 'Antar Sendiri',
     this.alamat = '',
@@ -76,14 +87,32 @@ class Pesanan {
     this.jumlahBayar = 0,
     this.poinDipakai = 0,
     this.poinDidapat = 0,
+    this.rating,
+    this.ulasan,
+    this.ulasanAt,
     List<PesananItem>? items,
-  }) : items = items ?? [];
+    List<PesananLog>? logs,
+  })  : items = items ?? [],
+        logs = logs ?? [];
 
   int get subtotal => items.fold(0, (s, i) => s + i.subtotal);
   bool get punyaLokasi => latitude != null && longitude != null;
   bool get isLunas => statusBayar == 'Lunas';
+  bool get sudahDiulas => rating != null && rating! > 0;
   int get sisaBayar => total > jumlahBayar ? total - jumlahBayar : 0;
   int get kembalian => jumlahBayar > total ? jumlahBayar - total : 0;
+
+  static DateTime hitungEstimasiSelesai(
+    DateTime mulai,
+    Iterable<int> estimasiHariList,
+  ) {
+    var maksHari = 0;
+    for (final h in estimasiHariList) {
+      if (h > maksHari) maksHari = h;
+    }
+    if (maksHari <= 0) maksHari = 2;
+    return mulai.add(Duration(days: maksHari));
+  }
 
   factory Pesanan.fromMap(Map<String, Object?> m) => Pesanan(
         id: m['id'] as int?,
@@ -94,6 +123,7 @@ class Pesanan {
         karyawanId: m['karyawan_id'] as int?,
         karyawanNama: m['karyawan_nama'] as String?,
         tanggal: m['tanggal'] as String,
+        estimasiSelesai: m['estimasi_selesai'] as String?,
         status: m['status'] as String,
         metode: m['metode'] as String,
         alamat: (m['alamat'] ?? '') as String,
@@ -110,5 +140,8 @@ class Pesanan {
         jumlahBayar: (m['jumlah_bayar'] as num?)?.toInt() ?? 0,
         poinDipakai: (m['poin_dipakai'] as num?)?.toInt() ?? 0,
         poinDidapat: (m['poin_didapat'] as num?)?.toInt() ?? 0,
+        rating: (m['rating'] as num?)?.toInt(),
+        ulasan: m['ulasan'] as String?,
+        ulasanAt: m['ulasan_at'] as String?,
       );
 }

@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../models/outlet.dart';
 import '../models/pesanan.dart';
 import 'format.dart';
 
@@ -29,11 +30,17 @@ class PdfHelper {
   }
 
   /// Ringkasan teks struk untuk dikirim lewat WhatsApp.
-  static String buatTeksStruk(Pesanan p) {
+  static String buatTeksStruk(Pesanan p, {Outlet? outlet}) {
+    final namaToko = outlet?.nama.isNotEmpty == true ? outlet!.nama : 'Cucirapi';
     final b = StringBuffer()
-      ..writeln('*STRUK CUCIRAPI*')
+      ..writeln('*STRUK ${namaToko.toUpperCase()}*')
+      ..writeln(ifAlamat(outlet))
       ..writeln('Kode: ${p.kode}')
-      ..writeln('Tanggal: ${tanggal(p.tanggal)}')
+      ..writeln('Tanggal: ${tanggal(p.tanggal)}');
+    if (p.estimasiSelesai != null && p.estimasiSelesai!.isNotEmpty) {
+      b.writeln('Estimasi Selesai: ${tanggal(p.estimasiSelesai!, jam: false)}');
+    }
+    b
       ..writeln('Pelanggan: ${p.pelangganNama}')
       ..writeln('Metode: ${p.metode}')
       ..writeln('Status: ${p.status}')
@@ -65,19 +72,28 @@ class PdfHelper {
         b.writeln('Kembalian: ${rupiah(p.kembalian)}');
       }
     }
-    b.write('\nTerima kasih telah mencuci di Cucirapi!');
+    if (outlet != null && outlet.noWa.isNotEmpty) {
+      b.writeln('WA Toko: ${outlet.noWa}');
+    }
+    b.write('\nTerima kasih telah mencuci di $namaToko!');
     return b.toString();
   }
 
-  static Uri buatUriWhatsApp(Pesanan p) {
+  static String ifAlamat(Outlet? outlet) {
+    if (outlet == null || outlet.alamat.isEmpty) return '';
+    return '${outlet.alamat}\n';
+  }
+
+  static Uri buatUriWhatsApp(Pesanan p, {Outlet? outlet}) {
     final wa = formatNomorWa(p.pelangganHp);
-    final text = Uri.encodeComponent(buatTeksStruk(p));
+    final text = Uri.encodeComponent(buatTeksStruk(p, outlet: outlet));
     return Uri.parse(
       wa.isEmpty ? 'https://wa.me/?text=$text' : 'https://wa.me/$wa?text=$text',
     );
   }
 
-  static Future<Uint8List> buatStruk(Pesanan p) async {
+  static Future<Uint8List> buatStruk(Pesanan p, {Outlet? outlet}) async {
+    final namaToko = outlet?.nama.isNotEmpty == true ? outlet!.nama : 'Cucirapi';
     final logo = pw.MemoryImage(
       (await rootBundle.load('assets/images/logo_banner.png'))
           .buffer
@@ -125,7 +141,32 @@ class PdfHelper {
                 child: pw.Image(logo),
               ),
             ),
-            pw.SizedBox(height: 6),
+            pw.SizedBox(height: 4),
+            pw.Center(
+              child: pw.Text(
+                namaToko,
+                style: pw.TextStyle(
+                  fontSize: 10,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+            ),
+            if (outlet != null && outlet.alamat.isNotEmpty)
+              pw.Center(
+                child: pw.Text(
+                  outlet.alamat,
+                  textAlign: pw.TextAlign.center,
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
+              ),
+            if (outlet != null && outlet.noWa.isNotEmpty)
+              pw.Center(
+                child: pw.Text(
+                  'WA: ${outlet.noWa}',
+                  style: const pw.TextStyle(fontSize: 8),
+                ),
+              ),
+            pw.SizedBox(height: 2),
             pw.Center(
               child: pw.Text(
                 'Struk Pesanan',
@@ -135,6 +176,8 @@ class PdfHelper {
             pw.Divider(thickness: .6),
             baris('Kode', p.kode, tebal: true),
             baris('Tanggal', tanggal(p.tanggal)),
+            if (p.estimasiSelesai != null && p.estimasiSelesai!.isNotEmpty)
+              baris('Estimasi', tanggal(p.estimasiSelesai!, jam: false)),
             baris('Pelanggan', p.pelangganNama),
             baris('Metode', p.metode),
             baris('Status', p.status),
@@ -188,7 +231,7 @@ class PdfHelper {
             pw.SizedBox(height: 8),
             pw.Center(
               child: pw.Text(
-                'Terima kasih telah mencuci di Cucirapi',
+                'Terima kasih telah mencuci di $namaToko',
                 style: const pw.TextStyle(fontSize: 8),
               ),
             ),
@@ -199,16 +242,16 @@ class PdfHelper {
     return doc.save();
   }
 
-  static Future<void> cetak(Pesanan p) async {
-    final bytes = await buatStruk(p);
+  static Future<void> cetak(Pesanan p, {Outlet? outlet}) async {
+    final bytes = await buatStruk(p, outlet: outlet);
     await Printing.layoutPdf(
       onLayout: (_) async => bytes,
       name: 'Struk-${p.kode}',
     );
   }
 
-  static Future<String> download(Pesanan p) async {
-    final bytes = await buatStruk(p);
+  static Future<String> download(Pesanan p, {Outlet? outlet}) async {
+    final bytes = await buatStruk(p, outlet: outlet);
     final filename = 'Struk-${p.kode}.pdf';
     if (kIsWeb) {
       await Printing.sharePdf(bytes: bytes, filename: filename);
@@ -218,15 +261,15 @@ class PdfHelper {
     return 'Struk disimpan di ${file.path}';
   }
 
-  static Future<void> kirimWhatsApp(Pesanan p) async {
-    final uri = buatUriWhatsApp(p);
+  static Future<void> kirimWhatsApp(Pesanan p, {Outlet? outlet}) async {
+    final uri = buatUriWhatsApp(p, outlet: outlet);
     if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
       throw Exception('Tidak dapat membuka WhatsApp');
     }
   }
 
-  static Future<void> bagikan(Pesanan p) async {
-    final bytes = await buatStruk(p);
+  static Future<void> bagikan(Pesanan p, {Outlet? outlet}) async {
+    final bytes = await buatStruk(p, outlet: outlet);
     final filename = 'Struk-${p.kode}.pdf';
     try {
       if (kIsWeb) {
@@ -238,7 +281,7 @@ class PdfHelper {
               name: filename,
             ),
           ],
-          text: buatTeksStruk(p),
+          text: buatTeksStruk(p, outlet: outlet),
         );
       } else {
         final dir = await getTemporaryDirectory();
@@ -246,7 +289,7 @@ class PdfHelper {
         await file.writeAsBytes(bytes, flush: true);
         await Share.shareXFiles(
           [XFile(file.path, mimeType: 'application/pdf')],
-          text: buatTeksStruk(p),
+          text: buatTeksStruk(p, outlet: outlet),
           subject: 'Struk Pesanan ${p.kode}',
         );
       }

@@ -9,21 +9,23 @@ import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 import '../models/karyawan.dart';
 import '../models/layanan.dart';
+import '../models/outlet.dart';
 import '../models/pengeluaran.dart';
 import '../models/pesanan.dart';
+import '../models/pesanan_log.dart';
 import '../models/promo.dart';
 import '../models/user.dart';
 import 'format.dart';
 
 /// Seluruh akses SQLite Cucirapi.
-/// Tabel: users, karyawan, layanan, pesanan, pesanan_item, promo, pengeluaran
-/// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan, pengeluaran->karyawan
-/// Versi DB 4 (v1 -> v2 -> v3 -> v4 dimigrasi di [_migrateV2], [_migrateV3], [_migrateV4]).
+/// Tabel: users, karyawan, layanan, pesanan, pesanan_item, pesanan_log, promo, pengeluaran, pengaturan_outlet
+/// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan, pesanan_log->pesanan, pengeluaran->karyawan
+/// Versi DB 5 (v1 -> v2 -> v3 -> v4 -> v5).
 class DatabaseHelper {
   DatabaseHelper._();
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  static const int _version = 4;
+  static const int _version = 5;
   Database? _db;
 
   Future<Database> get db async => _db ??= await _open();
@@ -49,12 +51,14 @@ class DatabaseHelper {
         await _migrateV2(d);
         await _migrateV3(d);
         await _migrateV4(d);
+        await _migrateV5(d);
         await _seed(d);
       },
       onUpgrade: (d, oldV, newV) async {
         if (oldV < 2) await _migrateV2(d);
         if (oldV < 3) await _migrateV3(d);
         if (oldV < 4) await _migrateV4(d);
+        if (oldV < 5) await _migrateV5(d);
       },
     );
   }
@@ -165,6 +169,32 @@ class DatabaseHelper {
         'ALTER TABLE pesanan ADD COLUMN poin_dipakai INTEGER NOT NULL DEFAULT 0');
     await d.execute(
         'ALTER TABLE pesanan ADD COLUMN poin_didapat INTEGER NOT NULL DEFAULT 0');
+  }
+
+  /// Migrasi v4 -> v5: pesanan_log, estimasi_selesai, ulasan/rating, pengaturan_outlet.
+  Future<void> _migrateV5(Database d) async {
+    await d.execute('''CREATE TABLE pesanan_log(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pesanan_id INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      catatan TEXT,
+      oleh TEXT,
+      waktu TEXT NOT NULL,
+      FOREIGN KEY(pesanan_id) REFERENCES pesanan(id) ON DELETE CASCADE)''');
+    await d.execute(
+        'CREATE INDEX idx_pesanan_log_pesanan ON pesanan_log(pesanan_id)');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN estimasi_selesai TEXT');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN rating INTEGER');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN ulasan TEXT');
+    await d.execute('ALTER TABLE pesanan ADD COLUMN ulasan_at TEXT');
+    await d.execute('''CREATE TABLE pengaturan_outlet(
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      nama TEXT NOT NULL,
+      alamat TEXT NOT NULL,
+      no_wa TEXT NOT NULL,
+      ongkir INTEGER NOT NULL DEFAULT 5000)''');
+    await d.insert('pengaturan_outlet', const Outlet().toMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   Future<void> _seed(Database d) async {
@@ -278,14 +308,24 @@ class DatabaseHelper {
   }
 
   // ===================== KARYAWAN (CRUD) =====================
-  Future<List<Karyawan>> getKaryawan([String q = '']) async {
+  Future<List<Karyawan>> getKaryawan([String q = '', bool hanyaAktif = false]) async {
     final l = '%${q.trim()}%';
+    final aktifClause = hanyaAktif ? 'AND k.aktif = 1' : '';
     final r = await (await db).rawQuery('''
       SELECT k.*, u.username FROM karyawan k
       JOIN users u ON u.id = k.user_id
-      WHERE k.nama LIKE ? OR k.jabatan LIKE ? OR u.username LIKE ? OR k.no_hp LIKE ?
+      WHERE (k.nama LIKE ? OR k.jabatan LIKE ? OR u.username LIKE ? OR k.no_hp LIKE ?)
+      $aktifClause
       ORDER BY k.nama COLLATE NOCASE''', [l, l, l, l]);
     return r.map(Karyawan.fromMap).toList();
+  }
+
+  Future<Karyawan?> getKaryawanByUserId(int userId) async {
+    final r = await (await db).rawQuery('''
+      SELECT k.*, u.username FROM karyawan k
+      JOIN users u ON u.id = k.user_id
+      WHERE k.user_id = ? LIMIT 1''', [userId]);
+    return r.isEmpty ? null : Karyawan.fromMap(r.first);
   }
 
   Future<void> insertKaryawan(Karyawan k, String password) async {
@@ -397,6 +437,10 @@ class DatabaseHelper {
   Future<void> deleteUser(int id) async {
     await (await db).transaction((txn) async {
       await txn.rawDelete(
+        'DELETE FROM pesanan_log WHERE pesanan_id IN (SELECT id FROM pesanan WHERE pelanggan_id=?)',
+        [id],
+      );
+      await txn.rawDelete(
         'DELETE FROM pesanan_item WHERE pesanan_id IN (SELECT id FROM pesanan WHERE pelanggan_id=?)',
         [id],
       );
@@ -456,6 +500,7 @@ class DatabaseHelper {
 
   Future<List<Pesanan>> getPesanan(
       {int? pelangganId,
+      int? karyawanId,
       String q = '',
       String? status,
       String? statusBayar,
@@ -465,6 +510,10 @@ class DatabaseHelper {
     if (pelangganId != null) {
       where.add('p.pelanggan_id=?');
       args.add(pelangganId);
+    }
+    if (karyawanId != null) {
+      where.add('p.karyawan_id=?');
+      args.add(karyawanId);
     }
     if (status != null) {
       where.add('p.status=?');
@@ -492,15 +541,22 @@ class DatabaseHelper {
     return r.map(PesananItem.fromMap).toList();
   }
 
+  Future<List<PesananLog>> getPesananLogs(int pesananId) async {
+    final r = await (await db).query('pesanan_log',
+        where: 'pesanan_id=?', whereArgs: [pesananId], orderBy: 'id ASC');
+    return r.map(PesananLog.fromMap).toList();
+  }
+
   Future<Pesanan?> getPesananById(int id) async {
     final r = await (await db).rawQuery('$_selectPesanan WHERE p.id=?', [id]);
     if (r.isEmpty) return null;
     final p = Pesanan.fromMap(r.first);
     p.items = await getItems(id);
+    p.logs = await getPesananLogs(id);
     return p;
   }
 
-  Future<int> insertPesanan(Pesanan p) async {
+  Future<int> insertPesanan(Pesanan p, {String? oleh}) async {
     if (p.items.isEmpty) {
       throw Exception('Pesanan harus memiliki minimal 1 layanan');
     }
@@ -524,6 +580,28 @@ class DatabaseHelper {
         );
       }
       final now = DateTime.now();
+      var estimasiSelesai = p.estimasiSelesai;
+      if (estimasiSelesai == null || estimasiSelesai.isEmpty) {
+        final hariList = <int>[
+          for (final it in p.items)
+            if (it.estimasiHari != null) it.estimasiHari!,
+        ];
+        if (hariList.isEmpty) {
+          final ids = p.items.map((e) => e.layananId).whereType<int>().toList();
+          if (ids.isNotEmpty) {
+            final placeholders = List.filled(ids.length, '?').join(',');
+            final lRows = await txn.rawQuery(
+              'SELECT estimasi_hari FROM layanan WHERE id IN ($placeholders)',
+              ids,
+            );
+            for (final row in lRows) {
+              hariList.add((row['estimasi_hari'] as num?)?.toInt() ?? 2);
+            }
+          }
+        }
+        estimasiSelesai =
+            Pesanan.hitungEstimasiSelesai(now, hariList).toIso8601String();
+      }
       final prefix = 'CR-${now.year}${two(now.month)}${two(now.day)}';
       final last = await txn.rawQuery(
         'SELECT kode FROM pesanan WHERE kode LIKE ? ORDER BY id DESC LIMIT 1',
@@ -541,6 +619,7 @@ class DatabaseHelper {
         'pelanggan_id': p.pelangganId,
         'karyawan_id': p.karyawanId,
         'tanggal': now.toIso8601String(),
+        'estimasi_selesai': estimasiSelesai,
         'status': 'Diterima',
         'metode': p.metode,
         'alamat': p.alamat,
@@ -561,14 +640,36 @@ class DatabaseHelper {
       for (final it in p.items) {
         await txn.insert('pesanan_item', it.toMap(id));
       }
+      String? namaPetugas = p.karyawanNama;
+      if ((namaPetugas == null || namaPetugas.isEmpty) && p.karyawanId != null) {
+        final kr = await txn.query('karyawan',
+            columns: ['nama'], where: 'id=?', whereArgs: [p.karyawanId], limit: 1);
+        if (kr.isNotEmpty) namaPetugas = kr.first['nama'] as String?;
+      }
+      await txn.insert('pesanan_log', {
+        'pesanan_id': id,
+        'status': 'Diterima',
+        'catatan': namaPetugas != null && namaPetugas.isNotEmpty
+            ? 'Pesanan diterima • Petugas: $namaPetugas'
+            : 'Pesanan diterima',
+        'oleh': oleh,
+        'waktu': now.toIso8601String(),
+      });
       return id;
     });
   }
 
-  Future<void> updateStatus(int id, String status, {int? staffUserId}) async {
+  Future<void> updateStatus(int id, String status,
+      {int? staffUserId, String? catatan}) async {
     final d = await db;
     final cur = await d.query('pesanan',
-        columns: ['status', 'pelanggan_id', 'total', 'poin_didapat'],
+        columns: [
+          'status',
+          'pelanggan_id',
+          'karyawan_id',
+          'total',
+          'poin_didapat',
+        ],
         where: 'id=?',
         whereArgs: [id],
         limit: 1);
@@ -586,24 +687,108 @@ class DatabaseHelper {
       throw Exception('Pesanan yang sudah diproses tidak dapat dibatalkan');
     }
     int? kid;
+    String? oleh;
     if (staffUserId != null) {
+      final u = await d.query('users',
+          columns: ['nama'], where: 'id=?', whereArgs: [staffUserId], limit: 1);
+      if (u.isNotEmpty) oleh = u.first['nama'] as String?;
       final r = await d.query('karyawan',
           columns: ['id'], where: 'user_id=?', whereArgs: [staffUserId]);
-      if (r.isNotEmpty) kid = r.first['id'] as int;
-    }
-    await d.update('pesanan', {'status': status, if (kid != null) 'karyawan_id': kid},
-        where: 'id=?', whereArgs: [id]);
-
-    if (status == 'Selesai' && statusLama != 'Selesai') {
-      final total = (cur.first['total'] as num?)?.toInt() ?? 0;
-      final sudahDapat = (cur.first['poin_didapat'] as num?)?.toInt() ?? 0;
-      final dapat = total ~/ 10000;
-      if (sudahDapat == 0 && dapat > 0) {
-        final pid = cur.first['pelanggan_id'] as int;
-        await d.rawUpdate('UPDATE users SET poin = poin + ? WHERE id = ?', [dapat, pid]);
-        await d.update('pesanan', {'poin_didapat': dapat}, where: 'id=?', whereArgs: [id]);
+      if (r.isNotEmpty && cur.first['karyawan_id'] == null) {
+        kid = r.first['id'] as int;
       }
+    } else if (status == 'Dibatalkan') {
+      oleh = 'Pelanggan';
     }
+    await d.transaction((txn) async {
+      await txn.update(
+        'pesanan',
+        {'status': status, if (kid != null) 'karyawan_id': kid},
+        where: 'id=?',
+        whereArgs: [id],
+      );
+
+      await txn.insert('pesanan_log', {
+        'pesanan_id': id,
+        'status': status,
+        'catatan': catatan ??
+            (status == 'Dibatalkan'
+                ? 'Pesanan dibatalkan'
+                : 'Status diubah dari $statusLama ke $status'),
+        'oleh': oleh,
+        'waktu': DateTime.now().toIso8601String(),
+      });
+
+      if (status == 'Selesai' && statusLama != 'Selesai') {
+        final total = (cur.first['total'] as num?)?.toInt() ?? 0;
+        final sudahDapat = (cur.first['poin_didapat'] as num?)?.toInt() ?? 0;
+        final dapat = total ~/ 10000;
+        if (sudahDapat == 0 && dapat > 0) {
+          final pid = cur.first['pelanggan_id'] as int;
+          await txn.rawUpdate(
+              'UPDATE users SET poin = poin + ? WHERE id = ?', [dapat, pid]);
+          await txn.update('pesanan', {'poin_didapat': dapat},
+              where: 'id=?', whereArgs: [id]);
+        }
+      }
+    });
+  }
+
+  Future<void> assignKaryawan(int pesananId, Karyawan? karyawan,
+      {String? oleh}) async {
+    final d = await db;
+    final cur = await d.query('pesanan',
+        columns: ['status'], where: 'id=?', whereArgs: [pesananId], limit: 1);
+    if (cur.isEmpty) {
+      throw Exception('Pesanan tidak ditemukan');
+    }
+    final statusSekarang = cur.first['status'] as String;
+    await d.transaction((txn) async {
+      await txn.update(
+        'pesanan',
+        {'karyawan_id': karyawan?.id},
+        where: 'id=?',
+        whereArgs: [pesananId],
+      );
+      await txn.insert('pesanan_log', {
+        'pesanan_id': pesananId,
+        'status': statusSekarang,
+        'catatan': karyawan == null
+            ? 'Penugasan petugas dilepas'
+            : 'Ditugaskan ke ${karyawan.nama}',
+        'oleh': oleh,
+        'waktu': DateTime.now().toIso8601String(),
+      });
+    });
+  }
+
+  Future<void> simpanUlasan(
+    int pesananId, {
+    required int rating,
+    String ulasan = '',
+  }) async {
+    if (rating < 1 || rating > 5) {
+      throw Exception('Rating harus antara 1 sampai 5');
+    }
+    final d = await db;
+    final cur = await d.query('pesanan',
+        columns: ['status'], where: 'id=?', whereArgs: [pesananId], limit: 1);
+    if (cur.isEmpty) {
+      throw Exception('Pesanan tidak ditemukan');
+    }
+    if (cur.first['status'] != 'Selesai') {
+      throw Exception('Ulasan hanya bisa diberikan setelah pesanan selesai');
+    }
+    await d.update(
+      'pesanan',
+      {
+        'rating': rating,
+        'ulasan': ulasan.trim(),
+        'ulasan_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id=?',
+      whereArgs: [pesananId],
+    );
   }
 
   Future<void> updatePembayaran(
@@ -638,9 +823,37 @@ class DatabaseHelper {
 
   Future<void> deletePesanan(int id) async {
     await (await db).transaction((txn) async {
+      await txn.delete('pesanan_log', where: 'pesanan_id=?', whereArgs: [id]);
       await txn.delete('pesanan_item', where: 'pesanan_id=?', whereArgs: [id]);
       await txn.delete('pesanan', where: 'id=?', whereArgs: [id]);
     });
+  }
+
+  // ===================== PENGATURAN OUTLET =====================
+  Future<Outlet> getPengaturanOutlet() async {
+    final r = await (await db)
+        .query('pengaturan_outlet', where: 'id = 1', limit: 1);
+    return r.isEmpty ? const Outlet() : Outlet.fromMap(r.first);
+  }
+
+  Future<void> simpanPengaturanOutlet(Outlet outlet) async {
+    if (outlet.nama.trim().isEmpty) {
+      throw Exception('Nama outlet wajib diisi');
+    }
+    if (outlet.ongkir < 0) {
+      throw Exception('Ongkir tidak boleh negatif');
+    }
+    await (await db).insert(
+      'pengaturan_outlet',
+      Outlet(
+        id: 1,
+        nama: outlet.nama.trim(),
+        alamat: outlet.alamat.trim(),
+        noWa: outlet.noWa.trim(),
+        ongkir: outlet.ongkir,
+      ).toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<Map<String, int>> statistik({int? pelangganId}) async {

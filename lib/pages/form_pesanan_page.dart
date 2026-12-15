@@ -4,6 +4,7 @@ import '../helpers/database_helper.dart';
 import '../helpers/format.dart';
 import '../helpers/location_helper.dart';
 import '../helpers/session_helper.dart';
+import '../models/karyawan.dart';
 import '../models/layanan.dart';
 import '../models/pesanan.dart';
 import '../models/promo.dart';
@@ -20,12 +21,13 @@ class FormPesananPage extends StatefulWidget {
 }
 
 class _FormPesananPageState extends State<FormPesananPage> {
-  static const _ongkirJemput = 5000;
   static const _nilaiPerPoin = 500; // 1 poin = potongan Rp500
 
+  int _ongkirJemput = 5000;
   List<Layanan> _layanan = [];
   final Map<int, double> _qty = {};
   User? _pelanggan;
+  Karyawan? _petugas;
   String _metode = 'Antar Sendiri';
   String _metodeBayar = metodeBayarList.first;
   final _alamat = TextEditingController();
@@ -46,9 +48,16 @@ class _FormPesananPageState extends State<FormPesananPage> {
       DatabaseHelper.instance.getUserById(widget.user.id!).then((u) {
         if (mounted && u != null) setState(() => _pelanggan = u);
       });
+    } else if (widget.user.isKaryawan && widget.user.id != null) {
+      DatabaseHelper.instance.getKaryawanByUserId(widget.user.id!).then((k) {
+        if (mounted && k != null && k.aktif) setState(() => _petugas = k);
+      });
     }
     DatabaseHelper.instance.getLayanan(hanyaAktif: true).then((v) {
       if (mounted) setState(() => _layanan = v);
+    });
+    DatabaseHelper.instance.getPengaturanOutlet().then((o) {
+      if (mounted) setState(() => _ongkirJemput = o.ongkir);
     });
   }
 
@@ -58,6 +67,22 @@ class _FormPesananPageState extends State<FormPesananPage> {
     _catatan.dispose();
     _kode.dispose();
     super.dispose();
+  }
+
+  int get _estimasiHariMaks {
+    var maks = 0;
+    for (final l in _layanan) {
+      if ((_qty[l.id] ?? 0) > 0 && l.estimasiHari > maks) {
+        maks = l.estimasiHari;
+      }
+    }
+    return maks;
+  }
+
+  DateTime? get _estimasiSelesaiDate {
+    final hari = _estimasiHariMaks;
+    if (hari <= 0) return null;
+    return Pesanan.hitungEstimasiSelesai(DateTime.now(), [hari]);
   }
 
   int get _subtotal {
@@ -96,6 +121,17 @@ class _FormPesananPageState extends State<FormPesananPage> {
         _pakaiPoin = false;
         if (_alamat.text.isEmpty) _alamat.text = u.alamat;
       });
+    }
+  }
+
+  Future<void> _pilihPetugas() async {
+    final k = await showModalBottomSheet<Karyawan>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => const _PilihKaryawan(),
+    );
+    if (k != null) {
+      setState(() => _petugas = k);
     }
   }
 
@@ -148,13 +184,21 @@ class _FormPesananPageState extends State<FormPesananPage> {
           if ((_qty[l.id] ?? 0) > 0)
             PesananItem(
                 layananId: l.id,
+                estimasiHari: l.estimasiHari,
                 nama: l.nama,
                 satuan: l.satuan,
                 qty: _qty[l.id]!,
                 harga: l.harga)
       ];
+      final estimasi = Pesanan.hitungEstimasiSelesai(
+        DateTime.now(),
+        items.map((e) => e.estimasiHari ?? 2),
+      );
       final p = Pesanan(
         pelangganId: _pelanggan!.id!,
+        karyawanId: _petugas?.id,
+        karyawanNama: _petugas?.nama,
+        estimasiSelesai: estimasi.toIso8601String(),
         metode: _metode,
         alamat: _alamat.text.trim(),
         catatan: _catatan.text.trim(),
@@ -169,7 +213,7 @@ class _FormPesananPageState extends State<FormPesananPage> {
         poinDipakai: _poinDipakai,
         items: items,
       );
-      await DatabaseHelper.instance.insertPesanan(p);
+      await DatabaseHelper.instance.insertPesanan(p, oleh: widget.user.nama);
       if (widget.user.isPelanggan) await AppSession.refresh();
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -207,6 +251,47 @@ class _FormPesananPageState extends State<FormPesananPage> {
                             : AppColors.ink)),
               ),
               const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            ]),
+          ),
+          judulSeksi('Petugas (opsional)'),
+          Kartu(
+            onTap: _pilihPetugas,
+            child: Row(children: [
+              _petugas == null
+                  ? const IconBadge(Icons.badge_rounded)
+                  : Avatar(
+                      nama: _petugas!.nama,
+                      foto: _petugas!.fotoPath,
+                      radius: 22),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _petugas?.nama ?? 'Pilih petugas pengerjaan',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: _petugas == null ? AppColors.muted : AppColors.ink,
+                      ),
+                    ),
+                    if (_petugas != null && _petugas!.jabatan.isNotEmpty)
+                      Text(
+                        _petugas!.jabatan,
+                        style: const TextStyle(
+                            color: AppColors.muted, fontSize: 12.5),
+                      ),
+                  ],
+                ),
+              ),
+              if (_petugas != null)
+                IconButton(
+                  onPressed: () => setState(() => _petugas = null),
+                  icon: const Icon(Icons.close_rounded, color: AppColors.muted),
+                  tooltip: 'Kosongkan petugas',
+                )
+              else
+                const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
             ]),
           ),
         ],
@@ -259,6 +344,30 @@ class _FormPesananPageState extends State<FormPesananPage> {
                 ),
               ]),
             ),
+        if (_estimasiSelesaiDate != null)
+          Kartu(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(children: [
+              const IconBadge(Icons.event_available_rounded,
+                  color: AppColors.ok, size: 38),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Estimasi selesai',
+                        style:
+                            TextStyle(color: AppColors.muted, fontSize: 12)),
+                    Text(
+                      '${tanggal(_estimasiSelesaiDate!.toIso8601String(), jam: false)} ($_estimasiHariMaks hari)',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, color: AppColors.ink),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
+          ),
         judulSeksi('Pengantaran'),
         Row(children: [
           for (final m in ['Antar Sendiri', 'Antar Jemput'])
@@ -285,7 +394,15 @@ class _FormPesananPageState extends State<FormPesananPage> {
             ),
         ]),
         if (_metode == 'Antar Jemput') ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Text(
+            'Ongkir antar jemput outlet: ${rupiah(_ongkirJemput)}',
+            style: const TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+                fontSize: 12.5),
+          ),
+          const SizedBox(height: 10),
           TextField(
             controller: _alamat,
             maxLines: 2,
@@ -507,6 +624,60 @@ class _PilihPelangganState extends State<_PilihPelanggan> {
                           Text('${_list[i].noHp}  •  ${_list[i].poin} poin'),
                       onTap: () => Navigator.pop(context, _list[i]),
                     ),
+                  ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _PilihKaryawan extends StatefulWidget {
+  const _PilihKaryawan();
+  @override
+  State<_PilihKaryawan> createState() => _PilihKaryawanState();
+}
+
+class _PilihKaryawanState extends State<_PilihKaryawan> {
+  List<Karyawan> _list = [];
+  @override
+  void initState() {
+    super.initState();
+    _cari('');
+  }
+
+  Future<void> _cari(String q) async {
+    final r = await DatabaseHelper.instance.getKaryawan(q, true);
+    if (mounted) setState(() => _list = r);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * .7,
+      child: Padding(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Column(children: [
+          SearchField(hint: 'Cari nama / jabatan petugas', onChanged: _cari),
+          Expanded(
+            child: _list.isEmpty
+                ? const EmptyState(Icons.badge_rounded,
+                    'Belum ada karyawan aktif.\nTambahkan lewat menu Kelola > Karyawan.')
+                : ListView.builder(
+                    itemCount: _list.length,
+                    itemBuilder: (_, i) {
+                      final k = _list[i];
+                      return ListTile(
+                        leading:
+                            Avatar(nama: k.nama, foto: k.fotoPath),
+                        title: Text(k.nama,
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text(
+                            '${k.jabatan}${k.noHp.isEmpty ? '' : '  •  ${k.noHp}'}'),
+                        onTap: () => Navigator.pop(context, k),
+                      );
+                    },
                   ),
           ),
         ]),

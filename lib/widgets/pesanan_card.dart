@@ -26,6 +26,9 @@ class PesananCard extends StatelessWidget {
             Text(tampilPelanggan ? p.pelangganNama : p.metode,
                 style: const TextStyle(color: AppColors.muted, fontSize: 13)),
             Text(tanggal(p.tanggal), style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+            if (p.karyawanNama != null && p.karyawanNama!.isNotEmpty)
+              Text('Petugas: ${p.karyawanNama}',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 11.5)),
           ]),
         ),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -36,6 +39,28 @@ class PesananCard extends StatelessWidget {
           if (p.status != 'Dibatalkan' || p.isLunas) ...[
             const SizedBox(height: 4),
             BayarChip(p.statusBayar, compact: true),
+          ],
+          if (p.sudahDiulas) ...[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.warn.withValues(alpha: .14),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.star_rounded, size: 13, color: AppColors.warn),
+                const SizedBox(width: 3),
+                Text(
+                  '${p.rating}/5',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warn,
+                  ),
+                ),
+              ]),
+            ),
           ],
         ]),
       ]),
