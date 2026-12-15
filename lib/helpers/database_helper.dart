@@ -20,12 +20,12 @@ import 'format.dart';
 /// Seluruh akses SQLite Cucirapi.
 /// Tabel: users, karyawan, layanan, pesanan, pesanan_item, pesanan_log, promo, pengeluaran, pengaturan_outlet
 /// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan, pesanan_log->pesanan, pengeluaran->karyawan
-/// Versi DB 5 (v1 -> v2 -> v3 -> v4 -> v5).
+/// Versi DB 6 (v1 -> v2 -> v3 -> v4 -> v5 -> v6).
 class DatabaseHelper {
   DatabaseHelper._();
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  static const int _version = 5;
+  static const int _version = 6;
   Database? _db;
 
   Future<Database> get db async => _db ??= await _open();
@@ -52,6 +52,7 @@ class DatabaseHelper {
         await _migrateV3(d);
         await _migrateV4(d);
         await _migrateV5(d);
+        await _migrateV6(d);
         await _seed(d);
       },
       onUpgrade: (d, oldV, newV) async {
@@ -59,6 +60,7 @@ class DatabaseHelper {
         if (oldV < 3) await _migrateV3(d);
         if (oldV < 4) await _migrateV4(d);
         if (oldV < 5) await _migrateV5(d);
+        if (oldV < 6) await _migrateV6(d);
       },
     );
   }
@@ -193,8 +195,150 @@ class DatabaseHelper {
       alamat TEXT NOT NULL,
       no_wa TEXT NOT NULL,
       ongkir INTEGER NOT NULL DEFAULT 5000)''');
-    await d.insert('pengaturan_outlet', const Outlet().toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore);
+    await d.insert(
+      'pengaturan_outlet',
+      {
+        'id': 1,
+        'nama': 'Cucirapi Laundry Pusat',
+        'alamat': 'Jl. A. Yani Km 4, Banjarmasin',
+        'no_wa': '081200000000',
+        'ongkir': 5000,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  /// Migrasi v5 -> v6: multi-outlet & data dummy (2 karyawan, 2 pelanggan, 2 outlet).
+  Future<void> _migrateV6(Database d) async {
+    final existingOutlets = await d.query('pengaturan_outlet');
+    await d.execute('''CREATE TABLE pengaturan_outlet_new(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nama TEXT NOT NULL,
+      alamat TEXT NOT NULL,
+      no_wa TEXT NOT NULL,
+      ongkir INTEGER NOT NULL DEFAULT 5000,
+      aktif INTEGER NOT NULL DEFAULT 1)''');
+    for (var i = 0; i < existingOutlets.length; i++) {
+      final row = existingOutlets[i];
+      await d.insert('pengaturan_outlet_new', {
+        'id': row['id'],
+        'nama': row['nama'],
+        'alamat': row['alamat'],
+        'no_wa': row['no_wa'],
+        'ongkir': row['ongkir'],
+        'aktif': i == 0 ? 1 : 0,
+      });
+    }
+    await d.execute('DROP TABLE pengaturan_outlet');
+    await d.execute('ALTER TABLE pengaturan_outlet_new RENAME TO pengaturan_outlet');
+    await _seedDummy(d);
+  }
+
+  Future<void> _seedDummy(Database d) async {
+    final now = DateTime.now().toIso8601String();
+
+    // 2 Dummy Outlet
+    final outlets = await d.query('pengaturan_outlet', orderBy: 'id ASC');
+    if (outlets.isEmpty) {
+      await d.insert('pengaturan_outlet', {
+        'nama': 'Cucirapi Laundry Pusat',
+        'alamat': 'Jl. A. Yani Km 4, Banjarmasin',
+        'no_wa': '081200000000',
+        'ongkir': 5000,
+        'aktif': 1,
+      });
+    }
+    if ((await d.query('pengaturan_outlet')).length < 2) {
+      await d.insert('pengaturan_outlet', {
+        'nama': 'Cucirapi Cabang Kayu Tangi',
+        'alamat': 'Jl. Brigjen Hasan Basri No. 12, Banjarmasin',
+        'no_wa': '081299998888',
+        'ongkir': 7000,
+        'aktif': 0,
+      });
+    }
+
+    // 2 Dummy Karyawan
+    final dummyKaryawan = [
+      {
+        'username': 'budi',
+        'pw': 'budi123',
+        'nama': 'Budi Santoso',
+        'jabatan': 'Operator Cuci',
+        'no_hp': '081211112222',
+        'alamat': 'Jl. Veteran No. 10, Banjarmasin',
+        'gaji': 2500000,
+      },
+      {
+        'username': 'siti',
+        'pw': 'siti123',
+        'nama': 'Siti Aminah',
+        'jabatan': 'Kasir & Setrika',
+        'no_hp': '081233334444',
+        'alamat': 'Jl. Pangeran Antasari No. 25, Banjarmasin',
+        'gaji': 2300000,
+      },
+    ];
+    for (final k in dummyKaryawan) {
+      final uname = k['username'] as String;
+      final ada = await d.query('users',
+          columns: ['id'], where: 'LOWER(username)=?', whereArgs: [uname], limit: 1);
+      if (ada.isNotEmpty) continue;
+      final uid = await d.insert('users', {
+        'username': uname,
+        'password': hash(k['pw'] as String),
+        'nama': k['nama'],
+        'no_hp': k['no_hp'],
+        'alamat': k['alamat'],
+        'role': 'karyawan',
+        'created_at': now,
+      });
+      await d.insert('karyawan', {
+        'user_id': uid,
+        'nama': k['nama'],
+        'jabatan': k['jabatan'],
+        'no_hp': k['no_hp'],
+        'alamat': k['alamat'],
+        'gaji': k['gaji'],
+        'aktif': 1,
+      });
+    }
+
+    // 2 Dummy Pelanggan
+    final dummyPelanggan = [
+      {
+        'username': 'andi',
+        'pw': 'andi123',
+        'nama': 'Andi Wijaya',
+        'no_hp': '085211112222',
+        'alamat': 'Jl. Sutoyo S No. 15, Banjarmasin',
+        'poin': 10,
+      },
+      {
+        'username': 'rina',
+        'pw': 'rina123',
+        'nama': 'Rina Marlina',
+        'no_hp': '085233334444',
+        'alamat': 'Jl. Sultan Adam No. 8, Banjarmasin',
+        'poin': 5,
+      },
+    ];
+    for (final pl in dummyPelanggan) {
+      final uname = pl['username'] as String;
+      final ada = await d.query('users',
+          columns: ['id'], where: 'LOWER(username)=?', whereArgs: [uname], limit: 1);
+      if (ada.isNotEmpty) continue;
+      await d.insert('users', {
+        'username': uname,
+        'password': hash(pl['pw'] as String),
+        'nama': pl['nama'],
+        'no_hp': pl['no_hp'],
+        'alamat': pl['alamat'],
+        'role': 'pelanggan',
+        'poin': pl['poin'],
+        'created_at': now,
+      });
+    }
   }
 
   Future<void> _seed(Database d) async {
@@ -830,10 +974,27 @@ class DatabaseHelper {
   }
 
   // ===================== PENGATURAN OUTLET =====================
+  Future<List<Outlet>> getOutlets() async {
+    final r = await (await db).query('pengaturan_outlet', orderBy: 'id ASC');
+    return r.map(Outlet.fromMap).toList();
+  }
+
   Future<Outlet> getPengaturanOutlet() async {
-    final r = await (await db)
-        .query('pengaturan_outlet', where: 'id = 1', limit: 1);
-    return r.isEmpty ? const Outlet() : Outlet.fromMap(r.first);
+    final d = await db;
+    final aktif = await d.query('pengaturan_outlet',
+        where: 'aktif = 1', orderBy: 'id ASC', limit: 1);
+    if (aktif.isNotEmpty) return Outlet.fromMap(aktif.first);
+    final any =
+        await d.query('pengaturan_outlet', orderBy: 'id ASC', limit: 1);
+    return any.isEmpty ? const Outlet() : Outlet.fromMap(any.first);
+  }
+
+  Future<void> pilihOutletAktif(int id) async {
+    await (await db).transaction((txn) async {
+      await txn.update('pengaturan_outlet', {'aktif': 0});
+      await txn.update('pengaturan_outlet', {'aktif': 1},
+          where: 'id=?', whereArgs: [id]);
+    });
   }
 
   Future<void> simpanPengaturanOutlet(Outlet outlet) async {
@@ -843,17 +1004,28 @@ class DatabaseHelper {
     if (outlet.ongkir < 0) {
       throw Exception('Ongkir tidak boleh negatif');
     }
-    await (await db).insert(
-      'pengaturan_outlet',
-      Outlet(
-        id: 1,
-        nama: outlet.nama.trim(),
-        alamat: outlet.alamat.trim(),
-        noWa: outlet.noWa.trim(),
-        ongkir: outlet.ongkir,
-      ).toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    final d = await db;
+    final data = Outlet(
+      id: outlet.id,
+      nama: outlet.nama.trim(),
+      alamat: outlet.alamat.trim(),
+      noWa: outlet.noWa.trim(),
+      ongkir: outlet.ongkir,
+      aktif: outlet.aktif,
     );
+    await d.transaction((txn) async {
+      if (data.aktif) {
+        await txn.update('pengaturan_outlet', {'aktif': 0});
+      }
+      final existing = await txn.query('pengaturan_outlet',
+          columns: ['id'], where: 'id=?', whereArgs: [data.id], limit: 1);
+      if (existing.isEmpty) {
+        await txn.insert('pengaturan_outlet', data.toMap(includeId: false));
+      } else {
+        await txn.update('pengaturan_outlet', data.toMap(includeId: false),
+            where: 'id=?', whereArgs: [data.id]);
+      }
+    });
   }
 
   Future<Map<String, int>> statistik({int? pelangganId}) async {

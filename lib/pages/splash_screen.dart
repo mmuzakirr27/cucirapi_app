@@ -17,7 +17,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1300))
+      vsync: this, duration: const Duration(milliseconds: 450))
     ..forward();
 
   @override
@@ -27,7 +27,7 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _mulai() async {
-    final minimal = Future.delayed(const Duration(milliseconds: 2500));
+    final minimal = Future.delayed(const Duration(milliseconds: 600));
     User? user;
     try {
       user = await AppSession.restore();
@@ -35,7 +35,7 @@ class _SplashScreenState extends State<SplashScreen>
     await minimal;
     if (!mounted) return;
     Navigator.of(context).pushReplacement(PageRouteBuilder(
-      transitionDuration: const Duration(milliseconds: 500),
+      transitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (_, __, ___) =>
           user == null ? const LoginPage() : const MainNavigationPage(),
       transitionsBuilder: (_, a, __, child) =>

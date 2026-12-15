@@ -23,6 +23,8 @@ class _PengaturanOutletPageState extends State<PengaturanOutletPage> {
   final _noWa = TextEditingController();
   final _ongkir = TextEditingController();
 
+  List<Outlet> _outlets = [];
+  Outlet _selected = const Outlet();
   bool _loading = true;
   bool _saving = false;
 
@@ -41,14 +43,27 @@ class _PengaturanOutletPageState extends State<PengaturanOutletPage> {
     super.dispose();
   }
 
+  void _isiForm(Outlet o) {
+    _selected = o;
+    _nama.text = o.nama;
+    _alamat.text = o.alamat;
+    _noWa.text = o.noWa;
+    _ongkir.text = '${o.ongkir}';
+  }
+
   Future<void> _load() async {
-    final outlet = await DatabaseHelper.instance.getPengaturanOutlet();
+    final outlets = await DatabaseHelper.instance.getOutlets();
+    final aktif = await DatabaseHelper.instance.getPengaturanOutlet();
     if (!mounted) return;
-    _nama.text = outlet.nama;
-    _alamat.text = outlet.alamat;
-    _noWa.text = outlet.noWa;
-    _ongkir.text = '${outlet.ongkir}';
+    _outlets = outlets.isEmpty ? [aktif] : outlets;
+    _isiForm(aktif);
     setState(() => _loading = false);
+  }
+
+  Future<void> _pilihOutlet(Outlet o) async {
+    await DatabaseHelper.instance.pilihOutletAktif(o.id);
+    await _load();
+    if (mounted) snack(context, '${o.nama} diaktifkan');
   }
 
   Future<void> _simpan() async {
@@ -56,14 +71,16 @@ class _PengaturanOutletPageState extends State<PengaturanOutletPage> {
     setState(() => _saving = true);
     try {
       final outlet = Outlet(
+        id: _selected.id,
         nama: _nama.text.trim(),
         alamat: _alamat.text.trim(),
         noWa: _noWa.text.trim(),
         ongkir: int.tryParse(_ongkir.text.trim()) ?? 0,
+        aktif: true,
       );
       await DatabaseHelper.instance.simpanPengaturanOutlet(outlet);
+      await _load();
       if (!mounted) return;
-      setState(() {});
       snack(context, 'Pengaturan outlet berhasil disimpan');
     } catch (e) {
       if (mounted) snack(context, pesanError(e), error: true);
@@ -86,6 +103,56 @@ class _PengaturanOutletPageState extends State<PengaturanOutletPage> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (_outlets.length > 1) ...[
+                    judulSeksi('Pilih Outlet Aktif (${_outlets.length})'),
+                    for (final o in _outlets)
+                      Kartu(
+                        onTap: () => _pilihOutlet(o),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        child: Row(children: [
+                          IconBadge(
+                            o.id == _selected.id
+                                ? Icons.check_circle_rounded
+                                : Icons.store_rounded,
+                            color: o.id == _selected.id
+                                ? AppColors.ok
+                                : AppColors.muted,
+                            size: 40,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(o.nama,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800)),
+                                Text(
+                                    '${o.alamat}  •  Ongkir ${rupiah(o.ongkir)}',
+                                    style: const TextStyle(
+                                        color: AppColors.muted, fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                          if (o.id == _selected.id)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: AppColors.ok.withValues(alpha: .12),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: const Text('Aktif',
+                                  style: TextStyle(
+                                      color: AppColors.ok,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                        ]),
+                      ),
+                    const SizedBox(height: 4),
+                  ],
                   Kartu(
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
