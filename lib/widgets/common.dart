@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -192,6 +193,20 @@ class FotoView extends StatelessWidget {
   Widget build(BuildContext context) {
     final ph = placeholder ?? SizedBox(width: width, height: height);
     if (path == null || path!.isEmpty) return ph;
+    if (path!.startsWith('data:image')) {
+      try {
+        final raw = path!.split(',').last;
+        return Image.memory(
+          base64Decode(raw),
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, __, ___) => ph,
+        );
+      } catch (_) {
+        return ph;
+      }
+    }
     return kIsWeb
         ? Image.network(path!, width: width, height: height, fit: fit,
             errorBuilder: (_, __, ___) => ph)
@@ -248,7 +263,10 @@ Future<String?> pilihFoto(BuildContext context) async {
   try {
     final x = await ImagePicker().pickImage(source: src, imageQuality: 70, maxWidth: 1280);
     if (x == null) return null;
-    if (kIsWeb) return x.path;
+    if (kIsWeb) {
+      final bytes = await x.readAsBytes();
+      return 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    }
     final dir = await getApplicationDocumentsDirectory();
     final dest = '${dir.path}/foto_${DateTime.now().millisecondsSinceEpoch}.jpg';
     await File(x.path).copy(dest);

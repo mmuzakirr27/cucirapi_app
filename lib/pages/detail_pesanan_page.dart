@@ -37,9 +37,17 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
   }
 
   Future<void> _ubahStatus(String s) async {
-    await DatabaseHelper.instance.updateStatus(_p!.id!, s, staffUserId: widget.user.id);
-    await _load();
-    if (mounted) snack(context, 'Status diubah menjadi $s');
+    try {
+      await DatabaseHelper.instance.updateStatus(
+        _p!.id!,
+        s,
+        staffUserId: widget.user.isStaf ? widget.user.id : null,
+      );
+      await _load();
+      if (mounted) snack(context, 'Status diubah menjadi $s');
+    } catch (e) {
+      if (mounted) snack(context, pesanError(e), error: true);
+    }
   }
 
   void _pilihStatus() {
@@ -251,7 +259,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
                 label: const Text('Struk'),
               ),
             ),
-            if (u.isStaf) ...[
+            if (u.isStaf && p.status != 'Dibatalkan' && p.status != 'Selesai') ...[
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,
@@ -261,7 +269,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
                   label: const Text('Ubah Status'),
                 ),
               ),
-            ] else if (p.status == 'Diterima') ...[
+            ] else if (!u.isStaf && p.status == 'Diterima') ...[
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,

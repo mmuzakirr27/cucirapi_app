@@ -45,9 +45,13 @@ class _KelolaKaryawanPageState extends State<KelolaKaryawanPage> {
 
   Future<void> _hapus(Karyawan k) async {
     if (!await konfirmasi(context, 'Hapus karyawan?', '${k.nama} dan akun loginnya akan dihapus.')) return;
-    await DatabaseHelper.instance.deleteKaryawan(k);
-    _load();
-    if (mounted) snack(context, 'Karyawan dihapus');
+    try {
+      await DatabaseHelper.instance.deleteKaryawan(k);
+      _load();
+      if (mounted) snack(context, 'Karyawan dihapus');
+    } catch (e) {
+      if (mounted) snack(context, pesanError(e), error: true);
+    }
   }
 
   @override

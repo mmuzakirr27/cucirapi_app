@@ -41,9 +41,7 @@ class DatabaseHelper {
       path,
       version: _version,
       onConfigure: (d) async {
-        if (!kIsWeb) {
-          await d.execute('PRAGMA foreign_keys = ON');
-        }
+        await d.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: (d, v) async {
         await _createV1(d);
@@ -241,7 +239,10 @@ class DatabaseHelper {
       if (fotoPath != null) 'foto_path': fotoPath,
     };
     if (v.isEmpty) return;
-    await (await db).update('users', v, where: 'id=?', whereArgs: [id]);
+    await (await db).transaction((txn) async {
+      await txn.update('users', v, where: 'id=?', whereArgs: [id]);
+      await txn.update('karyawan', v, where: 'user_id=?', whereArgs: [id]);
+    });
   }
 
   // ===================== KARYAWAN (CRUD) =====================
@@ -281,7 +282,8 @@ class DatabaseHelper {
           'no_hp': k.noHp,
           'alamat': k.alamat,
           'foto_path': k.fotoPath,
-          if (passwordBaru != null) 'password': hash(passwordBaru),
+          if (passwordBaru != null && passwordBaru.isNotEmpty)
+            'password': hash(passwordBaru),
         },
         where: 'id=?',
         whereArgs: [k.userId],
@@ -291,8 +293,20 @@ class DatabaseHelper {
 
   Future<void> deleteKaryawan(Karyawan k) async {
     await (await db).transaction((txn) async {
+      final aktif = Sqflite.firstIntValue(await txn.rawQuery(
+            "SELECT COUNT(*) FROM pesanan WHERE karyawan_id=? AND status IN ('Diterima','Dicuci','Disetrika','Siap Diambil')",
+            [k.id],
+          )) ??
+          0;
+      if (aktif > 0) {
+        throw Exception('Karyawan masih menangani $aktif pesanan aktif');
+      }
+      await txn.update('pesanan', {'karyawan_id': null},
+          where: 'karyawan_id=?', whereArgs: [k.id]);
       await txn.delete('karyawan', where: 'id=?', whereArgs: [k.id]);
-      await txn.delete('users', where: 'id=?', whereArgs: [k.userId]);
+      if (k.userId != null) {
+        await txn.delete('users', where: 'id=?', whereArgs: [k.userId]);
+      }
     });
   }
 
@@ -314,8 +328,13 @@ class DatabaseHelper {
     }
   }
 
-  Future<void> deleteLayanan(int id) async =>
-      (await db).delete('layanan', where: 'id=?', whereArgs: [id]);
+  Future<void> deleteLayanan(int id) async {
+    await (await db).transaction((txn) async {
+      await txn.update('pesanan_item', {'layanan_id': null},
+          where: 'layanan_id=?', whereArgs: [id]);
+      await txn.delete('layanan', where: 'id=?', whereArgs: [id]);
+    });
+  }
 
   // ===================== PELANGGAN =====================
   Future<List<User>> getPelanggan([String q = '']) async {
@@ -335,15 +354,29 @@ class DatabaseHelper {
         'nama': u.nama,
         'no_hp': u.noHp,
         'alamat': u.alamat,
-        if (passwordBaru != null) 'password': hash(passwordBaru),
+        if (passwordBaru != null && passwordBaru.isNotEmpty)
+          'password': hash(passwordBaru),
       },
       where: 'id=?',
       whereArgs: [u.id],
     );
   }
 
-  Future<void> deleteUser(int id) async =>
-      (await db).delete('users', where: 'id=?', whereArgs: [id]);
+  Future<void> deleteUser(int id) async {
+    await (await db).transaction((txn) async {
+      await txn.rawDelete(
+        'DELETE FROM pesanan_item WHERE pesanan_id IN (SELECT id FROM pesanan WHERE pelanggan_id=?)',
+        [id],
+      );
+      await txn.delete('pesanan', where: 'pelanggan_id=?', whereArgs: [id]);
+      await txn.rawUpdate(
+        'UPDATE pesanan SET karyawan_id=NULL WHERE karyawan_id IN (SELECT id FROM karyawan WHERE user_id=?)',
+        [id],
+      );
+      await txn.delete('karyawan', where: 'user_id=?', whereArgs: [id]);
+      await txn.delete('users', where: 'id=?', whereArgs: [id]);
+    });
+  }
 
   // ===================== PROMO (CRUD) =====================
   Future<List<Promo>> getPromo({bool hanyaAktif = false}) async {
@@ -428,13 +461,29 @@ class DatabaseHelper {
   }
 
   Future<int> insertPesanan(Pesanan p) async {
+    if (p.items.isEmpty) {
+      throw Exception('Pesanan harus memiliki minimal 1 layanan');
+    }
+    if (p.total < 0) {
+      throw Exception('Total pesanan tidak valid');
+    }
+    if (p.metode == 'Antar Jemput' && p.alamat.trim().isEmpty) {
+      throw Exception('Alamat jemput wajib diisi');
+    }
     return (await db).transaction((txn) async {
       final now = DateTime.now();
       final prefix = 'CR-${now.year}${two(now.month)}${two(now.day)}';
-      final c = Sqflite.firstIntValue(await txn.rawQuery(
-              'SELECT COUNT(*) FROM pesanan WHERE kode LIKE ?', ['$prefix-%'])) ??
-          0;
-      final kode = '$prefix-${(c + 1).toString().padLeft(3, '0')}';
+      final last = await txn.rawQuery(
+        'SELECT kode FROM pesanan WHERE kode LIKE ? ORDER BY id DESC LIMIT 1',
+        ['$prefix-%'],
+      );
+      var next = 1;
+      if (last.isNotEmpty) {
+        final prevKode = last.first['kode'] as String;
+        final n = int.tryParse(prevKode.split('-').last);
+        if (n != null) next = n + 1;
+      }
+      final kode = '$prefix-${next.toString().padLeft(3, '0')}';
       final id = await txn.insert('pesanan', {
         'kode': kode,
         'pelanggan_id': p.pelangganId,
@@ -461,6 +510,21 @@ class DatabaseHelper {
 
   Future<void> updateStatus(int id, String status, {int? staffUserId}) async {
     final d = await db;
+    final cur = await d.query('pesanan',
+        columns: ['status'], where: 'id=?', whereArgs: [id], limit: 1);
+    if (cur.isEmpty) {
+      throw Exception('Pesanan tidak ditemukan');
+    }
+    final statusLama = cur.first['status'] as String;
+    if (statusLama == 'Dibatalkan') {
+      throw Exception('Pesanan yang sudah dibatalkan tidak dapat diubah');
+    }
+    if (statusLama == 'Selesai' && status != 'Selesai') {
+      throw Exception('Pesanan yang sudah selesai tidak dapat dikembalikan');
+    }
+    if (status == 'Dibatalkan' && statusLama != 'Diterima' && staffUserId == null) {
+      throw Exception('Pesanan yang sudah diproses tidak dapat dibatalkan');
+    }
     int? kid;
     if (staffUserId != null) {
       final r = await d.query('karyawan',
@@ -471,21 +535,28 @@ class DatabaseHelper {
         where: 'id=?', whereArgs: [id]);
   }
 
-  Future<void> deletePesanan(int id) async =>
-      (await db).delete('pesanan', where: 'id=?', whereArgs: [id]);
+  Future<void> deletePesanan(int id) async {
+    await (await db).transaction((txn) async {
+      await txn.delete('pesanan_item', where: 'pesanan_id=?', whereArgs: [id]);
+      await txn.delete('pesanan', where: 'id=?', whereArgs: [id]);
+    });
+  }
 
   Future<Map<String, int>> statistik({int? pelangganId}) async {
     final d = await db;
-    final w = pelangganId == null ? '' : ' AND pelanggan_id=$pelangganId';
-    Future<int> n(String sql) async =>
-        Sqflite.firstIntValue(await d.rawQuery(sql)) ?? 0;
+    final hasPid = pelangganId != null;
+    final w = hasPid ? ' AND pelanggan_id=?' : '';
+    final args = hasPid ? [pelangganId] : null;
+    Future<int> n(String sql, [List<Object?>? qArgs]) async =>
+        Sqflite.firstIntValue(await d.rawQuery(sql, qArgs)) ?? 0;
     return {
-      'total': await n('SELECT COUNT(*) FROM pesanan WHERE 1=1$w'),
+      'total': await n('SELECT COUNT(*) FROM pesanan WHERE 1=1$w', args),
       'proses': await n(
-          "SELECT COUNT(*) FROM pesanan WHERE status IN ('Diterima','Dicuci','Disetrika','Siap Diambil')$w"),
-      'selesai': await n("SELECT COUNT(*) FROM pesanan WHERE status='Selesai'$w"),
+          "SELECT COUNT(*) FROM pesanan WHERE status IN ('Diterima','Dicuci','Disetrika','Siap Diambil')$w",
+          args),
+      'selesai': await n("SELECT COUNT(*) FROM pesanan WHERE status='Selesai'$w", args),
       'pendapatan':
-          await n("SELECT COALESCE(SUM(total),0) FROM pesanan WHERE status='Selesai'$w"),
+          await n("SELECT COALESCE(SUM(total),0) FROM pesanan WHERE status='Selesai'$w", args),
       'pelanggan': await n("SELECT COUNT(*) FROM users WHERE role='pelanggan'"),
     };
   }
