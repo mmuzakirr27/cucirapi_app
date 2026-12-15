@@ -38,8 +38,9 @@ class PesananItem {
 class Pesanan {
   int? id, karyawanId;
   String kode, pelangganNama, pelangganHp, tanggal, status, metode, alamat, catatan;
-  int pelangganId, diskon, ongkir, total;
-  String? karyawanNama, fotoPath, promoKode;
+  String statusBayar;
+  int pelangganId, diskon, ongkir, total, jumlahBayar;
+  String? karyawanNama, fotoPath, promoKode, metodeBayar;
   double? latitude, longitude;
   List<PesananItem> items;
 
@@ -63,11 +64,17 @@ class Pesanan {
     this.diskon = 0,
     this.ongkir = 0,
     this.total = 0,
+    this.statusBayar = 'Belum Lunas',
+    this.metodeBayar,
+    this.jumlahBayar = 0,
     List<PesananItem>? items,
   }) : items = items ?? [];
 
   int get subtotal => items.fold(0, (s, i) => s + i.subtotal);
   bool get punyaLokasi => latitude != null && longitude != null;
+  bool get isLunas => statusBayar == 'Lunas';
+  int get sisaBayar => total > jumlahBayar ? total - jumlahBayar : 0;
+  int get kembalian => jumlahBayar > total ? jumlahBayar - total : 0;
 
   factory Pesanan.fromMap(Map<String, Object?> m) => Pesanan(
         id: m['id'] as int?,
@@ -89,5 +96,8 @@ class Pesanan {
         diskon: (m['diskon'] ?? 0) as int,
         ongkir: (m['ongkir'] ?? 0) as int,
         total: m['total'] as int,
+        statusBayar: (m['status_bayar'] ?? 'Belum Lunas') as String,
+        metodeBayar: m['metode_bayar'] as String?,
+        jumlahBayar: (m['jumlah_bayar'] as num?)?.toInt() ?? 0,
       );
 }

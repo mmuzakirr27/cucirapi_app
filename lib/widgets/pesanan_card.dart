@@ -33,6 +33,10 @@ class PesananCard extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary)),
           const SizedBox(height: 6),
           StatusChip(p.status),
+          if (p.status != 'Dibatalkan' || p.isLunas) ...[
+            const SizedBox(height: 4),
+            BayarChip(p.statusBayar, compact: true),
+          ],
         ]),
       ]),
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../helpers/database_helper.dart';
 import '../helpers/format.dart';
@@ -81,6 +82,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
   }
 
   void _struk() {
+    final wa = PdfHelper.formatNomorWa(_p!.pelangganHp);
     showModalBottomSheet(
       context: context,
       builder: (ctx) => SafeArea(
@@ -98,8 +100,40 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             },
           ),
           ListTile(
+            leading: const IconBadge(Icons.download_rounded, size: 40),
+            title: const Text('Download struk (PDF)'),
+            subtitle: const Text('Simpan struk PDF dengan QR Code ke perangkat'),
+            onTap: () async {
+              Navigator.pop(ctx);
+              try {
+                final msg = await PdfHelper.download(_p!);
+                if (mounted) snack(context, msg);
+              } catch (e) {
+                if (mounted) snack(context, pesanError(e), error: true);
+              }
+            },
+          ),
+          ListTile(
+            leading: const IconBadge(Icons.chat_rounded, color: AppColors.ok, size: 40),
+            title: const Text('Share ke WhatsApp (wa.me)'),
+            subtitle: Text(
+              wa.isEmpty
+                  ? 'Pilih kontak di WhatsApp'
+                  : 'Kirim ringkasan struk ke wa.me/$wa',
+            ),
+            onTap: () async {
+              Navigator.pop(ctx);
+              try {
+                await PdfHelper.kirimWhatsApp(_p!);
+              } catch (e) {
+                if (mounted) snack(context, pesanError(e), error: true);
+              }
+            },
+          ),
+          ListTile(
             leading: const IconBadge(Icons.ios_share_rounded, size: 40),
             title: const Text('Bagikan struk (PDF)'),
+            subtitle: const Text('Kirim file PDF struk ke WhatsApp atau aplikasi lain'),
             onTap: () async {
               Navigator.pop(ctx);
               try {
@@ -113,6 +147,30 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
         ]),
       ),
     );
+  }
+
+  Future<void> _bukaPelunasan() async {
+    final p = _p;
+    if (p == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DialogPelunasan(
+        pesanan: p,
+        isStaf: widget.user.isStaf,
+      ),
+    );
+    if (ok == true) {
+      await _load();
+      if (mounted) {
+        final updated = _p;
+        snack(
+          context,
+          updated?.isLunas == true
+              ? 'Pembayaran lunas!'
+              : 'Metode pembayaran disimpan (${updated?.metodeBayar ?? '-'})',
+        );
+      }
+    }
   }
 
   Future<void> _hapus() async {
@@ -244,6 +302,34 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             if (p.ongkir > 0) _baris('Ongkir jemput', rupiah(p.ongkir)),
             const SizedBox(height: 4),
             _baris('Total', rupiah(p.total), tebal: true),
+            const Divider(height: 22),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              const Text('Pembayaran', style: TextStyle(fontWeight: FontWeight.w600)),
+              BayarChip(p.statusBayar),
+            ]),
+            if (p.metodeBayar != null && p.metodeBayar!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              _baris('Metode bayar', p.metodeBayar!),
+            ],
+            if (p.jumlahBayar > 0) _baris('Sudah dibayar', rupiah(p.jumlahBayar)),
+            if (!p.isLunas && p.jumlahBayar > 0)
+              _baris('Sisa tagihan', rupiah(p.sisaBayar), warna: AppColors.warn),
+            if (p.kembalian > 0)
+              _baris('Kembalian', rupiah(p.kembalian), warna: AppColors.ok),
+            if (p.status != 'Dibatalkan' && !p.isLunas) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.ok),
+                  onPressed: _bukaPelunasan,
+                  icon: const Icon(Icons.payments_rounded),
+                  label: Text(
+                    u.isStaf ? 'Catat Pembayaran Kasir' : 'Bayar / Pilih Metode',
+                  ),
+                ),
+              ),
+            ],
           ]),
         ),
       ]),
@@ -259,27 +345,54 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
                 label: const Text('Struk'),
               ),
             ),
-            if (u.isStaf && p.status != 'Dibatalkan' && p.status != 'Selesai') ...[
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: _pilihStatus,
-                  icon: const Icon(Icons.sync_alt_rounded),
-                  label: const Text('Ubah Status'),
+            if (u.isStaf && p.status != 'Dibatalkan') ...[
+              if (!p.isLunas) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.ok),
+                    onPressed: _bukaPelunasan,
+                    icon: const Icon(Icons.payments_rounded),
+                    label: Text(p.status == 'Selesai' ? 'Terima Bayar' : 'Kasir'),
+                  ),
                 ),
-              ),
-            ] else if (!u.isStaf && p.status == 'Diterima') ...[
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-                  onPressed: _batal,
-                  icon: const Icon(Icons.close_rounded),
-                  label: const Text('Batalkan'),
+              ],
+              if (p.status != 'Selesai') ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: p.isLunas ? 2 : 1,
+                  child: FilledButton.icon(
+                    onPressed: _pilihStatus,
+                    icon: const Icon(Icons.sync_alt_rounded),
+                    label: Text(p.isLunas ? 'Ubah Status' : 'Status'),
+                  ),
                 ),
-              ),
+              ],
+            ] else if (!u.isStaf && p.status != 'Dibatalkan') ...[
+              if (!p.isLunas) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: p.status == 'Diterima' ? 1 : 2,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.ok),
+                    onPressed: _bukaPelunasan,
+                    icon: const Icon(Icons.payments_rounded),
+                    label: Text(p.status == 'Diterima' ? 'Bayar' : 'Bayar Sekarang'),
+                  ),
+                ),
+              ],
+              if (p.status == 'Diterima') ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: p.isLunas ? 2 : 1,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                    onPressed: _batal,
+                    icon: const Icon(Icons.close_rounded),
+                    label: Text(p.isLunas ? 'Batalkan' : 'Batal'),
+                  ),
+                ),
+              ],
             ],
           ]),
         ),
@@ -298,4 +411,298 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
                   color: warna ?? (tebal ? AppColors.primary : AppColors.ink))),
         ]),
       );
+}
+
+class _DialogPelunasan extends StatefulWidget {
+  final Pesanan pesanan;
+  final bool isStaf;
+  const _DialogPelunasan({required this.pesanan, required this.isStaf});
+
+  @override
+  State<_DialogPelunasan> createState() => _DialogPelunasanState();
+}
+
+class _DialogPelunasanState extends State<_DialogPelunasan> {
+  late String _metode;
+  late final TextEditingController _nominalCtrl;
+  String? _error;
+  bool _saving = false;
+
+  int get _sisaAwal =>
+      widget.pesanan.sisaBayar > 0 ? widget.pesanan.sisaBayar : widget.pesanan.total;
+
+  @override
+  void initState() {
+    super.initState();
+    _metode = widget.pesanan.metodeBayar != null &&
+            metodeBayarList.contains(widget.pesanan.metodeBayar)
+        ? widget.pesanan.metodeBayar!
+        : metodeBayarList.first;
+    _nominalCtrl = TextEditingController(text: '$_sisaAwal');
+  }
+
+  @override
+  void dispose() {
+    _nominalCtrl.dispose();
+    super.dispose();
+  }
+
+  int get _nominal => int.tryParse(_nominalCtrl.text.trim()) ?? 0;
+
+  Future<void> _simpan() async {
+    late final int totalDibayar;
+    late final String statusBayar;
+
+    if (widget.isStaf) {
+      final nominal = _nominal;
+      if (nominal <= 0) {
+        setState(() => _error = 'Masukkan nominal pembayaran lebih dari 0');
+        return;
+      }
+      if (_metode != 'Tunai' && nominal > _sisaAwal) {
+        setState(() => _error = 'Nominal $_metode tidak boleh melebihi sisa tagihan');
+        return;
+      }
+      totalDibayar = widget.pesanan.jumlahBayar + nominal;
+      statusBayar = totalDibayar >= widget.pesanan.total ? 'Lunas' : 'Belum Lunas';
+    } else if (_metode == 'Tunai') {
+      totalDibayar = widget.pesanan.jumlahBayar;
+      statusBayar = widget.pesanan.statusBayar;
+    } else {
+      totalDibayar = widget.pesanan.total;
+      statusBayar = 'Lunas';
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await DatabaseHelper.instance.updatePembayaran(
+        widget.pesanan.id!,
+        statusBayar: statusBayar,
+        metodeBayar: _metode,
+        jumlahBayar: totalDibayar,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = pesanError(e);
+        });
+      }
+    }
+  }
+
+  String get _teksTombol {
+    if (widget.isStaf) return 'Catat Bayar';
+    if (_metode == 'QRIS') return 'Bayar via QRIS';
+    if (_metode == 'Transfer') return 'Konfirmasi Transfer';
+    return 'Pilih Tunai';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.pesanan;
+    final totalBaru = p.jumlahBayar + _nominal;
+    final lunas = totalBaru >= p.total;
+    final kembalian = totalBaru > p.total ? totalBaru - p.total : 0;
+    final sisaBaru = p.total > totalBaru ? p.total - totalBaru : 0;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text(widget.isStaf ? 'Pembayaran Kasir' : 'Bayar Tagihan'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${p.kode} • ${p.pelangganNama}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.bg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Total Tagihan', style: TextStyle(fontSize: 13)),
+                      Text(rupiah(p.total),
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  if (p.jumlahBayar > 0) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Sudah Dibayar', style: TextStyle(fontSize: 13)),
+                        Text(rupiah(p.jumlahBayar),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, color: AppColors.ok)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Sisa Tagihan', style: TextStyle(fontSize: 13)),
+                        Text(rupiah(_sisaAwal),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, color: AppColors.primary)),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text('Metode Pembayaran',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in metodeBayarList)
+                  ChoiceChip(
+                    avatar: Icon(
+                      ikonMetodeBayar(m),
+                      size: 16,
+                      color: _metode == m ? Colors.white : AppColors.primary,
+                    ),
+                    label: Text(m),
+                    selected: _metode == m,
+                    showCheckmark: false,
+                    selectedColor: AppColors.primary,
+                    labelStyle: TextStyle(
+                      color: _metode == m ? Colors.white : AppColors.ink,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onSelected: (_) => setState(() {
+                      _metode = m;
+                      _error = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (widget.isStaf) ...[
+              TextField(
+                controller: _nominalCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: 'Nominal Diterima',
+                  prefixText: 'Rp ',
+                  errorText: _error,
+                  suffixIcon: TextButton(
+                    onPressed: () {
+                      _nominalCtrl.text = '$_sisaAwal';
+                      setState(() => _error = null);
+                    },
+                    child: const Text('Pas'),
+                  ),
+                ),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 10),
+              if (_nominal > 0)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: (lunas ? AppColors.ok : AppColors.warn).withValues(alpha: .12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    lunas
+                        ? (kembalian > 0
+                            ? 'Lunas • Kembalian: ${rupiah(kembalian)}'
+                            : 'Status akan menjadi Lunas')
+                        : 'Sisa setelah bayar: ${rupiah(sisaBaru)} (Belum Lunas)',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: lunas ? AppColors.ok : AppColors.warn,
+                    ),
+                  ),
+                ),
+            ] else ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: .06),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Icon(ikonMetodeBayar(_metode), size: 20, color: AppColors.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        _metode == 'QRIS'
+                            ? 'Pembayaran QRIS Cucirapi'
+                            : _metode == 'Transfer'
+                                ? 'Transfer Bank Cucirapi'
+                                : 'Bayar Tunai di Kasir / Kurir',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(
+                      _metode == 'QRIS'
+                          ? 'Scan kode QRIS di meja kasir atau aplikasi pembayaran Anda sebesar ${rupiah(_sisaAwal)}, lalu tekan "$_teksTombol".'
+                          : _metode == 'Transfer'
+                              ? 'Transfer ke BCA 1234567890 a.n. Cucirapi Laundry sebesar ${rupiah(_sisaAwal)}, lalu tekan "$_teksTombol".'
+                              : 'Silakan bayar tunai sebesar ${rupiah(_sisaAwal)} langsung ke kasir atau kurir saat pengambilan/pengantaran. Status menjadi Lunas setelah diterima kasir.',
+                      style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: AppColors.danger, fontSize: 12.5)),
+              ],
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.ok,
+            minimumSize: const Size(110, 44),
+          ),
+          onPressed: _saving ? null : _simpan,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : Text(_teksTombol),
+        ),
+      ],
+    );
+  }
 }

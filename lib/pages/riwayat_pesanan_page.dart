@@ -28,14 +28,18 @@ class _RiwayatPesananPageState extends State<RiwayatPesananPage> {
   }
 
   Future<void> _load() async {
+    final isBelumLunas = _status == 'Belum Lunas';
     final r = await DatabaseHelper.instance.getPesanan(
       pelangganId: widget.user.isPelanggan ? widget.user.id : null,
       q: _q,
-      status: _status == 'Semua' ? null : _status,
+      status: (_status == 'Semua' || isBelumLunas) ? null : _status,
+      statusBayar: isBelumLunas ? 'Belum Lunas' : null,
     );
     if (!mounted) return;
     setState(() {
-      _list = r;
+      _list = isBelumLunas
+          ? r.where((p) => p.status != 'Dibatalkan').toList()
+          : r;
       _loading = false;
     });
   }
@@ -59,7 +63,7 @@ class _RiwayatPesananPageState extends State<RiwayatPesananPage> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final s in ['Semua', ...statusList])
+              for (final s in ['Semua', 'Belum Lunas', ...statusList])
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                   child: ChoiceChip(
@@ -71,7 +75,7 @@ class _RiwayatPesananPageState extends State<RiwayatPesananPage> {
                         color: _status == s ? Colors.white : AppColors.ink,
                         fontWeight: FontWeight.w600),
                     onSelected: (_) {
-                      _status = s;
+                      setState(() => _status = s);
                       _load();
                     },
                   ),

@@ -20,7 +20,7 @@ class CsvHelper {
 
   static Future<String> buatCsv(List<Pesanan> data) async {
     final b = StringBuffer(
-        'Kode,Tanggal,Pelanggan,No HP,Petugas,Status,Metode,Alamat,Latitude,Longitude,Layanan,Subtotal,Diskon,Ongkir,Total\n');
+        'Kode,Tanggal,Pelanggan,No HP,Petugas,Status,Metode,Alamat,Latitude,Longitude,Layanan,Subtotal,Diskon,Ongkir,Total,Status Bayar,Metode Bayar,Jumlah Bayar\n');
     for (final p in data) {
       final items = await DatabaseHelper.instance.getItems(p.id!);
       final layanan = items.map((i) => '${i.nama} ${qtyText(i.qty)}${i.satuan}').join('; ');
@@ -29,6 +29,7 @@ class CsvHelper {
         p.karyawanNama ?? '-', p.status, p.metode, p.alamat,
         p.latitude ?? '', p.longitude ?? '', layanan,
         items.fold<int>(0, (s, i) => s + i.subtotal), p.diskon, p.ongkir, p.total,
+        p.statusBayar, p.metodeBayar ?? '-', p.jumlahBayar,
       ].map(_c).join(','));
     }
     return b.toString();

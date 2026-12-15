@@ -25,6 +25,7 @@ class _FormPesananPageState extends State<FormPesananPage> {
   final Map<int, double> _qty = {};
   User? _pelanggan;
   String _metode = 'Antar Sendiri';
+  String _metodeBayar = metodeBayarList.first;
   final _alamat = TextEditingController();
   final _catatan = TextEditingController();
   final _kode = TextEditingController();
@@ -140,6 +141,7 @@ class _FormPesananPageState extends State<FormPesananPage> {
         diskon: _diskon,
         ongkir: _ongkir,
         total: _total,
+        metodeBayar: _metodeBayar,
         items: items,
       );
       await DatabaseHelper.instance.insertPesanan(p);
@@ -287,6 +289,26 @@ class _FormPesananPageState extends State<FormPesananPage> {
                   child: FotoView(path: _foto, height: 170, width: double.infinity),
                 ),
         ),
+        judulSeksi('Metode pembayaran'),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final mb in metodeBayarList)
+            ChoiceChip(
+              showCheckmark: false,
+              selected: _metodeBayar == mb,
+              selectedColor: AppColors.primary,
+              avatar: Icon(
+                ikonMetodeBayar(mb),
+                size: 18,
+                color: _metodeBayar == mb ? Colors.white : AppColors.primary,
+              ),
+              label: Text(mb),
+              labelStyle: TextStyle(
+                color: _metodeBayar == mb ? Colors.white : AppColors.ink,
+                fontWeight: FontWeight.w700,
+              ),
+              onSelected: (_) => setState(() => _metodeBayar = mb),
+            ),
+        ]),
         judulSeksi('Kode promo'),
         Row(children: [
           Expanded(

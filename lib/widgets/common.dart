@@ -10,6 +10,18 @@ import '../theme/app_theme.dart';
 
 const statusList = ['Diterima', 'Dicuci', 'Disetrika', 'Siap Diambil', 'Selesai', 'Dibatalkan'];
 const alurStatus = ['Diterima', 'Dicuci', 'Disetrika', 'Siap Diambil', 'Selesai'];
+const metodeBayarList = ['Tunai', 'QRIS', 'Transfer'];
+
+IconData ikonMetodeBayar(String m) {
+  switch (m) {
+    case 'QRIS':
+      return Icons.qr_code_2_rounded;
+    case 'Transfer':
+      return Icons.account_balance_rounded;
+    default:
+      return Icons.payments_rounded;
+  }
+}
 
 Color warnaStatus(String s) {
   switch (s) {
@@ -116,6 +128,44 @@ class StatusChip extends StatelessWidget {
         Icon(ikonStatus(status), size: 14, color: c),
         const SizedBox(width: 5),
         Text(status, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+}
+
+class BayarChip extends StatelessWidget {
+  final String statusBayar;
+  final bool compact;
+  const BayarChip(this.statusBayar, {super.key, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final lunas = statusBayar == 'Lunas';
+    final c = lunas ? AppColors.ok : AppColors.warn;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 3 : 5,
+      ),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(
+          lunas ? Icons.verified_rounded : Icons.payments_outlined,
+          size: compact ? 12 : 14,
+          color: c,
+        ),
+        SizedBox(width: compact ? 4 : 5),
+        Text(
+          statusBayar,
+          style: TextStyle(
+            color: c,
+            fontSize: compact ? 11 : 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ]),
     );
   }
