@@ -6,7 +6,6 @@ import '../helpers/format.dart';
 import '../models/promo.dart';
 import '../theme/app_theme.dart';
 
-
 /// Banner popup promosi yang muncul setelah login.
 class PromoPopup {
   static Future<void> tampil(BuildContext context) async {
@@ -22,7 +21,8 @@ class PromoPopup {
       transitionBuilder: (_, a, __, child) => FadeTransition(
         opacity: a,
         child: ScaleTransition(
-            scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack), child: child),
+            scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack),
+            child: child),
       ),
     );
   }
@@ -91,7 +91,9 @@ class _PromoDialogState extends State<_PromoDialog> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppColors.primary),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: AppColors.primary),
                   icon: const Icon(Icons.content_copy_rounded, size: 20),
                   label: const Text('Salin kode & mulai pesan'),
                   onPressed: () {
@@ -119,64 +121,95 @@ class _PromoCard extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: AppColors.gradientPromo,
         borderRadius: BorderRadius.circular(30),
-        boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(.45), blurRadius: 30, offset: const Offset(0, 14))],
+        boxShadow: [
+          BoxShadow(
+              color: AppColors.primary.withValues(alpha: .45),
+              blurRadius: 30,
+              offset: const Offset(0, 14))
+        ],
       ),
       child: Stack(children: [
         Positioned(
           right: -30,
           top: -30,
-          child: Icon(Icons.water_drop_rounded, size: 190, color: Colors.white.withOpacity(.10)),
+          child: Icon(Icons.water_drop_rounded,
+              size: 190, color: Colors.white.withValues(alpha: .10)),
         ),
         Positioned(
           left: -20,
           bottom: -40,
-          child: Icon(Icons.auto_awesome_rounded, size: 150, color: Colors.white.withOpacity(.08)),
+          child: Icon(Icons.auto_awesome_rounded,
+              size: 150, color: Colors.white.withValues(alpha: .08)),
         ),
         Padding(
           padding: const EdgeInsets.all(26),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(20)),
               child: const Text('PROMO SPESIAL',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12, letterSpacing: 1)),
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                      letterSpacing: 1)),
             ),
             const Spacer(),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${promo.diskonPersen}',
-                  style: const TextStyle(color: Colors.white, fontSize: 84, fontWeight: FontWeight.w900, height: 1)),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 84,
+                      fontWeight: FontWeight.w900,
+                      height: 1)),
               const Padding(
                 padding: EdgeInsets.only(top: 8, left: 4),
                 child: Text('% OFF',
-                    style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800)),
               ),
             ]),
             const SizedBox(height: 10),
             Text(promo.judul,
-                style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800)),
             const SizedBox(height: 6),
             Text(promo.deskripsi,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.35)),
+                style: const TextStyle(
+                    color: Colors.white70, fontSize: 13.5, height: 1.35)),
             const Spacer(),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(.16),
+                color: Colors.white.withValues(alpha: .16),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: Colors.white54),
               ),
               child: Row(children: [
-                const Icon(Icons.local_offer_rounded, color: Colors.white, size: 20),
+                const Icon(Icons.local_offer_rounded,
+                    color: Colors.white, size: 20),
                 const SizedBox(width: 10),
                 Text(promo.kode,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 17)),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 2,
+                        fontSize: 17)),
                 const Spacer(),
                 if (promo.berlakuSampai != null)
                   Text('s/d ${tanggal(promo.berlakuSampai!, jam: false)}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12)),
               ]),
             ),
           ]),

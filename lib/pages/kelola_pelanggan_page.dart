@@ -28,11 +28,14 @@ class _KelolaPelangganPageState extends State<KelolaPelangganPage> {
   }
 
   Future<void> _buka([User? u]) async {
-    final r = await Navigator.push<bool>(
-        context, MaterialPageRoute(builder: (_) => FormPelangganPage(pelanggan: u)));
+    final r = await Navigator.push<bool>(context,
+        MaterialPageRoute(builder: (_) => FormPelangganPage(pelanggan: u)));
     if (r == true) {
       _load();
-      if (mounted) snack(context, u == null ? 'Pelanggan ditambahkan' : 'Data pelanggan diperbarui');
+      if (mounted) {
+        snack(context,
+            u == null ? 'Pelanggan ditambahkan' : 'Data pelanggan diperbarui');
+      }
     }
   }
 
@@ -71,17 +74,27 @@ class _KelolaPelangganPageState extends State<KelolaPelangganPage> {
                         Avatar(nama: u.nama, foto: u.fotoPath, radius: 24),
                         const SizedBox(width: 14),
                         Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(u.nama, style: const TextStyle(fontWeight: FontWeight.w800)),
-                            Text('${u.noHp}  -  @${u.username}',
-                                style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                            Text('${u.jumlahPesanan} pesanan',
-                                style: const TextStyle(color: AppColors.primary, fontSize: 12.5, fontWeight: FontWeight.w700)),
-                          ]),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(u.nama,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800)),
+                                Text('${u.noHp}  -  @${u.username}',
+                                    style: const TextStyle(
+                                        color: AppColors.muted, fontSize: 13)),
+                                Text(
+                                    '${u.jumlahPesanan} pesanan  •  ${u.poin} poin',
+                                    style: const TextStyle(
+                                        color: AppColors.primary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700)),
+                              ]),
                         ),
                         IconButton(
                           onPressed: () => _hapus(u),
-                          icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              color: AppColors.danger),
                         ),
                       ]),
                     );

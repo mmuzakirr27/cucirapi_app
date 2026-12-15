@@ -9,20 +9,21 @@ import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 import '../models/karyawan.dart';
 import '../models/layanan.dart';
+import '../models/pengeluaran.dart';
 import '../models/pesanan.dart';
 import '../models/promo.dart';
 import '../models/user.dart';
 import 'format.dart';
 
 /// Seluruh akses SQLite Cucirapi.
-/// Tabel: users, karyawan, layanan, pesanan, pesanan_item, promo
-/// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan
-/// Versi DB 3 (v1 -> v2 -> v3 dimigrasi di [_migrateV2] dan [_migrateV3]).
+/// Tabel: users, karyawan, layanan, pesanan, pesanan_item, promo, pengeluaran
+/// Relasi: karyawan->users, pesanan->users/karyawan, pesanan_item->pesanan/layanan, pengeluaran->karyawan
+/// Versi DB 4 (v1 -> v2 -> v3 -> v4 dimigrasi di [_migrateV2], [_migrateV3], [_migrateV4]).
 class DatabaseHelper {
   DatabaseHelper._();
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  static const int _version = 3;
+  static const int _version = 4;
   Database? _db;
 
   Future<Database> get db async => _db ??= await _open();
@@ -47,11 +48,13 @@ class DatabaseHelper {
         await _createV1(d);
         await _migrateV2(d);
         await _migrateV3(d);
+        await _migrateV4(d);
         await _seed(d);
       },
       onUpgrade: (d, oldV, newV) async {
         if (oldV < 2) await _migrateV2(d);
         if (oldV < 3) await _migrateV3(d);
+        if (oldV < 4) await _migrateV4(d);
       },
     );
   }
@@ -144,6 +147,24 @@ class DatabaseHelper {
     await d.execute('ALTER TABLE pesanan ADD COLUMN metode_bayar TEXT');
     await d.execute(
         'ALTER TABLE pesanan ADD COLUMN jumlah_bayar INTEGER NOT NULL DEFAULT 0');
+  }
+
+  /// Migrasi v3 -> v4: tabel pengeluaran & poin loyalitas pelanggan.
+  Future<void> _migrateV4(Database d) async {
+    await d.execute('''CREATE TABLE pengeluaran(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      judul TEXT NOT NULL,
+      kategori TEXT NOT NULL,
+      nominal INTEGER NOT NULL,
+      tanggal TEXT NOT NULL,
+      catatan TEXT,
+      karyawan_id INTEGER,
+      FOREIGN KEY(karyawan_id) REFERENCES karyawan(id) ON DELETE SET NULL)''');
+    await d.execute('ALTER TABLE users ADD COLUMN poin INTEGER NOT NULL DEFAULT 0');
+    await d.execute(
+        'ALTER TABLE pesanan ADD COLUMN poin_dipakai INTEGER NOT NULL DEFAULT 0');
+    await d.execute(
+        'ALTER TABLE pesanan ADD COLUMN poin_didapat INTEGER NOT NULL DEFAULT 0');
   }
 
   Future<void> _seed(Database d) async {
@@ -490,6 +511,18 @@ class DatabaseHelper {
       throw Exception('Alamat jemput wajib diisi');
     }
     return (await db).transaction((txn) async {
+      if (p.poinDipakai > 0) {
+        final u = await txn.query('users',
+            columns: ['poin'], where: 'id=?', whereArgs: [p.pelangganId], limit: 1);
+        final saldo = u.isEmpty ? 0 : (u.first['poin'] as num?)?.toInt() ?? 0;
+        if (saldo < p.poinDipakai) {
+          throw Exception('Saldo poin pelanggan tidak mencukupi');
+        }
+        await txn.rawUpdate(
+          'UPDATE users SET poin = poin - ? WHERE id = ?',
+          [p.poinDipakai, p.pelangganId],
+        );
+      }
       final now = DateTime.now();
       final prefix = 'CR-${now.year}${two(now.month)}${two(now.day)}';
       final last = await txn.rawQuery(
@@ -522,6 +555,8 @@ class DatabaseHelper {
         'status_bayar': p.statusBayar,
         'metode_bayar': p.metodeBayar,
         'jumlah_bayar': p.jumlahBayar,
+        'poin_dipakai': p.poinDipakai,
+        'poin_didapat': 0,
       });
       for (final it in p.items) {
         await txn.insert('pesanan_item', it.toMap(id));
@@ -533,7 +568,10 @@ class DatabaseHelper {
   Future<void> updateStatus(int id, String status, {int? staffUserId}) async {
     final d = await db;
     final cur = await d.query('pesanan',
-        columns: ['status'], where: 'id=?', whereArgs: [id], limit: 1);
+        columns: ['status', 'pelanggan_id', 'total', 'poin_didapat'],
+        where: 'id=?',
+        whereArgs: [id],
+        limit: 1);
     if (cur.isEmpty) {
       throw Exception('Pesanan tidak ditemukan');
     }
@@ -555,6 +593,17 @@ class DatabaseHelper {
     }
     await d.update('pesanan', {'status': status, if (kid != null) 'karyawan_id': kid},
         where: 'id=?', whereArgs: [id]);
+
+    if (status == 'Selesai' && statusLama != 'Selesai') {
+      final total = (cur.first['total'] as num?)?.toInt() ?? 0;
+      final sudahDapat = (cur.first['poin_didapat'] as num?)?.toInt() ?? 0;
+      final dapat = total ~/ 10000;
+      if (sudahDapat == 0 && dapat > 0) {
+        final pid = cur.first['pelanggan_id'] as int;
+        await d.rawUpdate('UPDATE users SET poin = poin + ? WHERE id = ?', [dapat, pid]);
+        await d.update('pesanan', {'poin_didapat': dapat}, where: 'id=?', whereArgs: [id]);
+      }
+    }
   }
 
   Future<void> updatePembayaran(
@@ -610,6 +659,116 @@ class DatabaseHelper {
       'pendapatan':
           await n("SELECT COALESCE(SUM(total),0) FROM pesanan WHERE status='Selesai'$w", args),
       'pelanggan': await n("SELECT COUNT(*) FROM users WHERE role='pelanggan'"),
+    };
+  }
+
+  // ===================== PENGELUARAN & LAPORAN =====================
+  Future<List<Pengeluaran>> getPengeluaran({
+    String q = '',
+    String? kategori,
+    DateTime? dari,
+    DateTime? sampai,
+  }) async {
+    final where = <String>[];
+    final args = <Object?>[];
+    if (kategori != null && kategori.isNotEmpty) {
+      where.add('pg.kategori=?');
+      args.add(kategori);
+    }
+    if (dari != null && sampai != null) {
+      where.add('substr(pg.tanggal, 1, 10) BETWEEN ? AND ?');
+      args.addAll([ymd(dari), ymd(sampai)]);
+    }
+    if (q.trim().isNotEmpty) {
+      where.add(
+          "(pg.judul LIKE ? OR COALESCE(pg.catatan,'') LIKE ? OR COALESCE(k.nama,'') LIKE ?)");
+      final l = '%${q.trim()}%';
+      args.addAll([l, l, l]);
+    }
+    final sql = '''
+      SELECT pg.*, k.nama AS karyawan_nama
+      FROM pengeluaran pg
+      LEFT JOIN karyawan k ON k.id = pg.karyawan_id
+      ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
+      ORDER BY substr(pg.tanggal, 1, 10) DESC, pg.id DESC''';
+    final r = await (await db).rawQuery(sql, args);
+    return r.map(Pengeluaran.fromMap).toList();
+  }
+
+  Future<void> simpanPengeluaran(Pengeluaran pg) async {
+    final d = await db;
+    if (pg.id == null) {
+      await d.insert('pengeluaran', pg.toMap());
+    } else {
+      await d.update('pengeluaran', pg.toMap(), where: 'id=?', whereArgs: [pg.id]);
+    }
+  }
+
+  Future<void> deletePengeluaran(int id) async =>
+      (await db).delete('pengeluaran', where: 'id=?', whereArgs: [id]);
+
+  Future<int> tarikGajiKaryawan(DateTime bulan) async {
+    final ym = '${bulan.year}-${two(bulan.month)}';
+    final nowIso = bulan.toIso8601String();
+    return (await db).transaction((txn) async {
+      final aktif = await txn.query('karyawan', where: 'aktif=1 AND gaji>0');
+      var count = 0;
+      for (final row in aktif) {
+        final kid = row['id'] as int;
+        final nama = row['nama'] as String;
+        final gaji = (row['gaji'] as num).toInt();
+        final ada = await txn.rawQuery(
+          "SELECT id FROM pengeluaran WHERE karyawan_id=? AND kategori='Gaji Karyawan' AND substr(tanggal,1,7)=? LIMIT 1",
+          [kid, ym],
+        );
+        if (ada.isNotEmpty) continue;
+        await txn.insert('pengeluaran', {
+          'judul': 'Gaji $nama ($ym)',
+          'kategori': 'Gaji Karyawan',
+          'nominal': gaji,
+          'tanggal': nowIso,
+          'catatan': 'Tarik gaji otomatis periode $ym',
+          'karyawan_id': kid,
+        });
+        count++;
+      }
+      return count;
+    });
+  }
+
+  Future<Map<String, dynamic>> getLaporanKeuangan({
+    DateTime? dari,
+    DateTime? sampai,
+  }) async {
+    final d = await db;
+    final hasRange = dari != null && sampai != null;
+    final rangeArgs = hasRange ? [ymd(dari), ymd(sampai)] : <Object?>[];
+
+    final pesananRows = await d.rawQuery(
+      '''$_selectPesanan
+         WHERE p.status != 'Dibatalkan'
+         ${hasRange ? 'AND substr(p.tanggal, 1, 10) BETWEEN ? AND ?' : ''}
+         ORDER BY p.id DESC''',
+      rangeArgs,
+    );
+    final pesananList = pesananRows.map(Pesanan.fromMap).toList();
+    final omzet = pesananList.fold<int>(0, (s, p) => s + p.total);
+
+    final pengeluaranList = await getPengeluaran(dari: dari, sampai: sampai);
+    final totalPengeluaran = pengeluaranList.fold<int>(0, (s, e) => s + e.nominal);
+
+    final perKategori = <String, int>{};
+    for (final pg in pengeluaranList) {
+      perKategori[pg.kategori] = (perKategori[pg.kategori] ?? 0) + pg.nominal;
+    }
+
+    return {
+      'omzet': omzet,
+      'pengeluaran': totalPengeluaran,
+      'labaBersih': omzet - totalPengeluaran,
+      'perKategori': perKategori,
+      'pesananList': pesananList,
+      'pengeluaranList': pengeluaranList,
     };
   }
 }

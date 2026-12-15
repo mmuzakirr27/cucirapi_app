@@ -36,7 +36,8 @@ class AppTheme {
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: c, width: w),
         );
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
 
     return ThemeData(
       useMaterial3: true,
@@ -69,8 +70,7 @@ class AppTheme {
           backgroundColor: AppColors.primary,
           minimumSize: const Size(88, 52),
           shape: shape,
-          textStyle:
-              const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -79,8 +79,7 @@ class AppTheme {
           minimumSize: const Size(88, 52),
           side: const BorderSide(color: AppColors.primary, width: 1.4),
           shape: shape,
-          textStyle:
-              const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
@@ -90,7 +89,7 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.white,
-        indicatorColor: AppColors.primary.withOpacity(.12),
+        indicatorColor: AppColors.primary.withValues(alpha: .12),
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
               fontSize: 12,
