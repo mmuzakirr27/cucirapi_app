@@ -5,7 +5,10 @@ import '../helpers/database_helper.dart';
 import '../helpers/format.dart';
 import '../helpers/location_helper.dart';
 import '../helpers/pdf_helper.dart';
+import '../models/karyawan.dart';
+import '../models/outlet.dart';
 import '../models/pesanan.dart';
+import '../models/pesanan_log.dart';
 import '../models/user.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -20,6 +23,10 @@ class DetailPesananPage extends StatefulWidget {
 
 class _DetailPesananPageState extends State<DetailPesananPage> {
   Pesanan? _p;
+  Outlet? _outlet;
+  int _ratingInput = 5;
+  final _ulasanCtrl = TextEditingController();
+  bool _savingUlasan = false;
 
   @override
   void initState() {
@@ -27,14 +34,24 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _ulasanCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final p = await DatabaseHelper.instance.getPesananById(widget.pesananId);
+    final outlet = await DatabaseHelper.instance.getPengaturanOutlet();
     if (!mounted) return;
     if (p == null) {
       Navigator.pop(context);
       return;
     }
-    setState(() => _p = p);
+    setState(() {
+      _p = p;
+      _outlet = outlet;
+    });
   }
 
   Future<void> _ubahStatus(String s) async {
@@ -93,7 +110,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             onTap: () async {
               Navigator.pop(ctx);
               try {
-                await PdfHelper.cetak(_p!);
+                await PdfHelper.cetak(_p!, outlet: _outlet);
               } catch (e) {
                 if (mounted) snack(context, pesanError(e), error: true);
               }
@@ -106,7 +123,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             onTap: () async {
               Navigator.pop(ctx);
               try {
-                final msg = await PdfHelper.download(_p!);
+                final msg = await PdfHelper.download(_p!, outlet: _outlet);
                 if (mounted) snack(context, msg);
               } catch (e) {
                 if (mounted) snack(context, pesanError(e), error: true);
@@ -124,7 +141,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             onTap: () async {
               Navigator.pop(ctx);
               try {
-                await PdfHelper.kirimWhatsApp(_p!);
+                await PdfHelper.kirimWhatsApp(_p!, outlet: _outlet);
               } catch (e) {
                 if (mounted) snack(context, pesanError(e), error: true);
               }
@@ -137,7 +154,7 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             onTap: () async {
               Navigator.pop(ctx);
               try {
-                await PdfHelper.bagikan(_p!);
+                await PdfHelper.bagikan(_p!, outlet: _outlet);
               } catch (e) {
                 if (mounted) snack(context, pesanError(e), error: true);
               }
@@ -185,6 +202,101 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
       return;
     }
     await _ubahStatus('Dibatalkan');
+  }
+
+  Future<void> _pilihPetugas() async {
+    final list = await DatabaseHelper.instance.getKaryawan('', true);
+    if (!mounted) return;
+    final dipilih = await showModalBottomSheet<Object?>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Tugaskan Petugas',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+            if (list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('Belum ada karyawan aktif.'),
+              )
+            else
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    if (_p!.karyawanId != null)
+                      ListTile(
+                        leading: const IconBadge(Icons.person_off_rounded,
+                            color: AppColors.muted, size: 40),
+                        title: const Text('Lepas penugasan'),
+                        onTap: () => Navigator.pop(ctx, 'clear'),
+                      ),
+                    for (final k in list)
+                      ListTile(
+                        leading:
+                            Avatar(nama: k.nama, foto: k.fotoPath, radius: 20),
+                        title: Text(k.nama,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text(k.jabatan),
+                        trailing: _p!.karyawanId == k.id
+                            ? const Icon(Icons.check_circle_rounded,
+                                color: AppColors.ok)
+                            : null,
+                        onTap: () => Navigator.pop(ctx, k),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (dipilih == null) return;
+    try {
+      await DatabaseHelper.instance.assignKaryawan(
+        _p!.id!,
+        dipilih == 'clear' ? null : dipilih as Karyawan,
+        oleh: widget.user.nama,
+      );
+      await _load();
+      if (mounted) {
+        snack(
+          context,
+          dipilih == 'clear'
+              ? 'Penugasan petugas dilepas'
+              : 'Petugas ditugaskan ke ${(dipilih as Karyawan).nama}',
+        );
+      }
+    } catch (e) {
+      if (mounted) snack(context, pesanError(e), error: true);
+    }
+  }
+
+  Future<void> _kirimUlasan() async {
+    if (_ratingInput < 1 || _ratingInput > 5) {
+      snack(context, 'Pilih rating 1 sampai 5 bintang', error: true);
+      return;
+    }
+    setState(() => _savingUlasan = true);
+    try {
+      await DatabaseHelper.instance.simpanUlasan(
+        _p!.id!,
+        rating: _ratingInput,
+        ulasan: _ulasanCtrl.text,
+      );
+      await _load();
+      if (mounted) snack(context, 'Terima kasih atas ulasan Anda!');
+    } catch (e) {
+      if (mounted) snack(context, pesanError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _savingUlasan = false);
+    }
   }
 
   Widget _info(IconData i, String k, String v) => Padding(
@@ -247,7 +359,19 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             _info(Icons.person_rounded, 'Pelanggan', p.pelangganNama),
             _info(Icons.phone_rounded, 'No HP', p.pelangganHp.isEmpty ? '-' : p.pelangganHp),
             _info(Icons.event_rounded, 'Tanggal', tanggal(p.tanggal)),
-            _info(Icons.badge_rounded, 'Petugas', p.karyawanNama ?? '-'),
+            if (p.estimasiSelesai != null && p.estimasiSelesai!.isNotEmpty)
+              _info(Icons.event_available_rounded, 'Estimasi',
+                  tanggal(p.estimasiSelesai!, jam: false)),
+            Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              Expanded(
+                child: _info(Icons.badge_rounded, 'Petugas', p.karyawanNama ?? '-'),
+              ),
+              if (u.isStaf && p.status != 'Dibatalkan' && p.status != 'Selesai')
+                TextButton(
+                  onPressed: _pilihPetugas,
+                  child: Text(p.karyawanId == null ? 'Tugaskan' : 'Ubah'),
+                ),
+            ]),
             _info(p.metode == 'Antar Jemput' ? Icons.delivery_dining_rounded : Icons.storefront_rounded, 'Metode', p.metode),
             if (p.alamat.isNotEmpty) _info(Icons.place_rounded, 'Alamat', p.alamat),
             if (p.punyaLokasi) ...[
@@ -332,6 +456,12 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
             ],
           ]),
         ),
+        _KartuTimeline(
+          logs: p.logs,
+          statusFallback: p.status,
+          tanggalFallback: p.tanggal,
+        ),
+        if (p.status == 'Selesai') _buildUlasanSection(p, u),
       ]),
       bottomNavigationBar: SafeArea(
         child: Container(
@@ -397,6 +527,163 @@ class _DetailPesananPageState extends State<DetailPesananPage> {
           ]),
         ),
       ),
+    );
+  }
+
+  Widget _buildUlasanSection(Pesanan p, User u) {
+    if (p.sudahDiulas) {
+      return Kartu(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const IconBadge(Icons.star_rounded,
+                  color: AppColors.warn, size: 36),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text('Rating & Ulasan',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              ),
+              Text('${p.rating}/5',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                      color: AppColors.warn)),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              for (var i = 1; i <= 5; i++)
+                Icon(
+                  i <= (p.rating ?? 0)
+                      ? Icons.star_rounded
+                      : Icons.star_outline_rounded,
+                  color: AppColors.warn,
+                  size: 26,
+                ),
+            ]),
+            if (p.ulasan != null && p.ulasan!.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.bg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Text(p.ulasan!,
+                    style: const TextStyle(color: AppColors.ink, height: 1.4)),
+              ),
+            ],
+            if (p.ulasanAt != null && p.ulasanAt!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Diulas pada ${tanggal(p.ulasanAt!)}',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (u.id == p.pelangganId) {
+      const labelRating = [
+        'Sangat Kurang',
+        'Kurang',
+        'Cukup',
+        'Bagus',
+        'Sangat Puas',
+      ];
+      return Kartu(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(children: [
+              IconBadge(Icons.rate_review_rounded,
+                  color: AppColors.warn, size: 36),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Rating & Ulasan',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w800)),
+                    Text('Bagikan pengalaman cucianmu',
+                        style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var i = 1; i <= 5; i++)
+                IconButton(
+                  onPressed: _savingUlasan
+                      ? null
+                      : () => setState(() => _ratingInput = i),
+                  icon: Icon(
+                    i <= _ratingInput
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    color: i <= _ratingInput
+                        ? AppColors.warn
+                        : AppColors.muted,
+                    size: 36,
+                  ),
+                ),
+            ]),
+            Center(
+              child: Text(
+                labelRating[_ratingInput - 1],
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warn,
+                    fontSize: 13),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ulasanCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Ulasan (opsional)',
+                hintText: 'Tulis masukan atau pengalaman Anda...',
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _savingUlasan ? null : _kirimUlasan,
+                icon: _savingUlasan
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.send_rounded),
+                label: const Text('Kirim Ulasan'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const Kartu(
+      child: Row(children: [
+        IconBadge(Icons.rate_review_outlined, color: AppColors.muted, size: 36),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            'Pelanggan belum memberikan rating & ulasan.',
+            style: TextStyle(color: AppColors.muted),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -703,6 +990,150 @@ class _DialogPelunasanState extends State<_DialogPelunasan> {
               : Text(_teksTombol),
         ),
       ],
+    );
+  }
+}
+
+class _KartuTimeline extends StatelessWidget {
+  final List<PesananLog> logs;
+  final String statusFallback;
+  final String tanggalFallback;
+
+  const _KartuTimeline({
+    required this.logs,
+    required this.statusFallback,
+    required this.tanggalFallback,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = logs.isNotEmpty
+        ? logs
+        : [
+            PesananLog(
+              pesananId: 0,
+              status: statusFallback,
+              catatan: 'Status pesanan: $statusFallback',
+              waktu: tanggalFallback,
+            ),
+          ];
+
+    return Kartu(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(children: [
+            IconBadge(Icons.timeline_rounded, size: 36),
+            SizedBox(width: 10),
+            Text('Timeline Progres',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          ]),
+          const SizedBox(height: 14),
+          for (var i = 0; i < entries.length; i++)
+            _TimelineRow(
+              log: entries[i],
+              isFirst: i == 0,
+              isLast: i == entries.length - 1,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimelineRow extends StatelessWidget {
+  final PesananLog log;
+  final bool isFirst;
+  final bool isLast;
+
+  const _TimelineRow({
+    required this.log,
+    required this.isFirst,
+    required this.isLast,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = warnaStatus(log.status);
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(children: [
+              Container(
+                width: 2,
+                height: 6,
+                color: isFirst ? Colors.transparent : AppColors.line,
+              ),
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: isLast ? color : color.withValues(alpha: .16),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color, width: 2),
+                ),
+                child: Icon(
+                  ikonStatus(log.status),
+                  size: 11,
+                  color: isLast ? Colors.white : color,
+                ),
+              ),
+              Expanded(
+                child: Container(
+                  width: 2,
+                  color: isLast ? Colors.transparent : AppColors.line,
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 2 : 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          log.status,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: isLast ? color : AppColors.ink,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        tanggal(log.waktu),
+                        style: const TextStyle(
+                            color: AppColors.muted, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                  if (log.catatan.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(log.catatan,
+                        style: const TextStyle(
+                            color: AppColors.ink, fontSize: 13)),
+                  ],
+                  if (log.oleh != null && log.oleh!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text('Oleh: ${log.oleh}',
+                        style: const TextStyle(
+                            color: AppColors.muted, fontSize: 11.5)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -11,6 +11,7 @@ import 'kelola_pelanggan_page.dart';
 import 'kelola_pengeluaran_page.dart';
 import 'kelola_promo_page.dart';
 import 'laporan_keuangan_page.dart';
+import 'pengaturan_outlet_page.dart';
 
 class KelolaPage extends StatelessWidget {
   final User user;
@@ -68,6 +69,13 @@ class KelolaPage extends StatelessWidget {
           'Laporan Keuangan',
           'Omzet, biaya & laba',
           () => const LaporanKeuanganPage()
+        ],
+      if (user.isAdmin)
+        [
+          Icons.storefront_rounded,
+          'Pengaturan Outlet',
+          'Nama, alamat, WA & ongkir',
+          () => const PengaturanOutletPage()
         ],
     ];
     return Scaffold(
